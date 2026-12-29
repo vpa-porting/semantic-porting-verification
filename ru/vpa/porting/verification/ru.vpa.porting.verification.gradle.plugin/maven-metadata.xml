@@ -3,7 +3,7 @@
   <groupId>ru.vpa.porting.verification</groupId>
   <artifactId>ru.vpa.porting.verification.gradle.plugin</artifactId>
   <versioning>
-    <latest>0.1.1-SNAPSHOT</latest>
-    <versions><version>0.1.0-SNAPSHOT</version><version>0.1.1-SNAPSHOT</version></versions><lastUpdated>20261229182528</lastUpdated>
+    <latest>0.2.0-SNAPSHOT</latest>
+    <versions><version>0.1.0-SNAPSHOT</version><version>0.1.1-SNAPSHOT</version><version>0.2.0-SNAPSHOT</version></versions><lastUpdated>20261229211919</lastUpdated>
   </versioning>
 </metadata>
