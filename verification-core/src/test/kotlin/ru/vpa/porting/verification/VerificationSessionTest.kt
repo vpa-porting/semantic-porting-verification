@@ -2,7 +2,6 @@ package ru.vpa.porting.verification
 
 import java.nio.file.Files
 import java.nio.file.Path
-import com.google.gson.JsonParser
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -11,9 +10,11 @@ import kotlin.test.assertTrue
 
 class VerificationSessionTest {
     @Test fun `nested object key order cannot turn a previous input into a held-out input`() {
-        val a = mapOf("object" to JsonParser.parseString("""{"a":1,"b":{"x":2,"y":3}}"""))
-        val b = mapOf("object" to JsonParser.parseString("""{"b":{"y":3,"x":2},"a":1}"""))
+        val a = mapOf("object" to mapOf("a" to 1, "b" to mapOf("x" to 2, "y" to 3)))
+        val b = mapOf("object" to mapOf("b" to mapOf("y" to 3, "x" to 2), "a" to 1))
         assertEquals(inputKey(a), inputKey(b))
+        assertTrue(inputKey(mapOf("x" to -0.0)) != inputKey(mapOf("x" to 0.0)))
+        assertEquals(inputKey(mapOf("x" to longArrayOf(Long.MAX_VALUE))), inputKey(mapOf("x" to listOf(Long.MAX_VALUE))))
         assertFailsWith<IllegalStateException> { uniqueInputs(listOf(a), 42, 1, { b }) }
     }
 
@@ -24,16 +25,15 @@ class VerificationSessionTest {
             mapOf("x" to "int", "source_result" to "int", "target_result" to "int",
                 "source_exception" to "java.lang.String", "target_exception" to "java.lang.String"),
             setOf("x"), mapOf("x" to "value"), mapOf("sourceLanguage" to "external"))
-        private fun input(x: Int) = mapOf("x" to DaikonTrace.json.toJsonTree(x))
+        private fun input(x: Int) = mapOf("x" to x)
         override fun learningInputs() = listOf(input(1))
         override fun freshInputs(previous: List<InputCase>, seed: Long, count: Int) = listOf(input(2))
         override fun replayInputs(rows: List<Observation>) = rows.map { mapOf("x" to it.values.getValue("x")) }
         override fun prepare(specification: Path) = object : VerificationProgram {
             override fun observe(inputs: List<InputCase>, directory: Path) = inputs.map { values ->
-                val x = values.getValue("x").asInt
-                Observation(!differs, values + mapOf("source_result" to DaikonTrace.json.toJsonTree(x),
-                    "target_result" to DaikonTrace.json.toJsonTree(if (differs) x + 1 else x),
-                    "source_exception" to DaikonTrace.json.toJsonTree(""), "target_exception" to DaikonTrace.json.toJsonTree("")))
+                val x = values.getValue("x") as Int
+                Observation(!differs, values + mapOf("source_result" to x, "target_result" to if (differs) x + 1 else x,
+                    "source_exception" to "", "target_exception" to ""))
             }
         }
         override fun close() { closed = true }

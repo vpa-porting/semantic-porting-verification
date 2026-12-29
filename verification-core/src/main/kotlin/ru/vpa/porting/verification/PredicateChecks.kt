@@ -1,27 +1,45 @@
 package ru.vpa.porting.verification
 
-import com.google.gson.JsonArray
-import com.google.gson.JsonElement
 import java.nio.file.Files
 import java.nio.file.Path
 
+data class PredicateVariable(val name: String, val declaredType: String)
+data class PredicateSupport(val kind: String, val registered: Boolean, val status: String, val todo: String?)
+data class Predicate(val programPoint: String, val groupSamples: Int = 0, val kind: String = "",
+                     val variables: List<PredicateVariable> = emptyList(), val condition: Condition? = null,
+                     val display: String = "", val justified: Boolean? = null, val worthPrinting: Boolean? = null,
+                     val todo: String? = null)
+
 /** Small portable condition format. Unknown/missing values never silently become false. */
-data class Condition(val variable: String, val operator: String, val constant: JsonElement) {
-    fun test(values: Map<String, JsonElement>): Boolean? {
-        val value = values[variable] ?: return null
-        if (!value.isJsonPrimitive || !constant.isJsonPrimitive) return null
-        val a = value.asJsonPrimitive
-        val b = constant.asJsonPrimitive
-        if (a.isNumber && b.isNumber) {
-            val comparison = a.asBigDecimal.compareTo(b.asBigDecimal)
-            return when (operator) { "<=" -> comparison <= 0; ">=" -> comparison >= 0; "==" -> comparison == 0; else -> null }
+data class Condition(val variable: String, val operator: String, val constant: Any? = null,
+                     val otherVariable: String? = null) {
+    fun test(values: Map<String, Any?>): Boolean? {
+        val a = values[variable] ?: return null
+        val b = if (otherVariable == null) constant else values[otherVariable]
+        if (b == null) return null
+        if (operator == "in") return (b as? List<*>)?.any { valuesEqual(a, it) }
+        if (a is Number && b is Number) {
+            val comparison = a.toString().toBigDecimalOrNull()?.compareTo(b.toString().toBigDecimalOrNull() ?: return null)
+                ?: return null
+            return when (operator) {
+                "<=" -> comparison <= 0; ">=" -> comparison >= 0; "<" -> comparison < 0; ">" -> comparison > 0
+                "==" -> comparison == 0; "!=" -> comparison != 0; else -> null
+            }
         }
-        if (operator != "==") return null
-        return when {
-            a.isBoolean && b.isBoolean -> a.asBoolean == b.asBoolean
-            a.isString && b.isString -> a.asString == b.asString
-            else -> null
+        if (!((a is Boolean && b is Boolean) || (a is String && b is String))) return null
+        return when (operator) { "==" -> a == b; "!=" -> a != b; else -> null }
+    }
+
+    fun libsl(bindings: Map<String, String>): String {
+        val left = bindings[variable] ?: error("No LibSL binding for $variable")
+        if (operator == "in") {
+            val values = constant as List<*>
+            require(values.isNotEmpty())
+            return values.joinToString(" || ", "(", ")") { "(($left) == ${DaikonTrace.jsonText(it)})" }
         }
+        require(operator in setOf("==", "!=", "<=", ">=", "<", ">"))
+        val right = otherVariable?.let { bindings[it] ?: error("No LibSL binding for $it") } ?: DaikonTrace.jsonText(constant)
+        return "(($left) $operator $right)"
     }
 }
 
@@ -44,14 +62,11 @@ fun assess(conditions: List<Condition>, rows: List<Observation>): Assessment {
 }
 
 /** Only pre-state conditions from the difference cohort; try atoms and pairs within a small budget. */
-fun candidateConditions(predicates: JsonArray, method: String, inputs: Set<String>, maxCandidates: Int = 128): List<List<Condition>> {
+fun candidateConditions(predicates: List<Predicate>, method: String, inputs: Set<String>, maxCandidates: Int = 128): List<List<Condition>> {
     require(maxCandidates > 0)
-    val atoms = predicates.map { it.asJsonObject }
-        .filter { it["programPoint"].asString == "$method.mismatches:::POINT" }
-        .mapNotNull { it["condition"]?.takeUnless { value -> value.isJsonNull } }
-        .map { DaikonTrace.json.fromJson(it, Condition::class.java) }
-        .filter { it.variable in inputs }.distinctBy { Triple(it.variable, it.operator, it.constant.toString()) }
-    require(atoms.isNotEmpty()) { "No supported input predicates; generate a report with structured API conditions first" }
+    val atoms = predicates.filter { it.programPoint == "$method.mismatches:::POINT" && it.justified != false && it.worthPrinting != false }
+        .mapNotNull { it.condition }.filter { it.variable in inputs && (it.otherVariable == null || it.otherVariable in inputs) }
+        .distinctBy { listOf(it.variable, it.operator, it.otherVariable, inputKey(mapOf("constant" to it.constant))) }
     return buildList {
         for (atom in atoms) if (size < maxCandidates) add(listOf(atom))
         for (i in atoms.indices) for (j in i + 1 until atoms.size) {

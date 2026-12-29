@@ -1,7 +1,6 @@
 package ru.vpa.porting.verification.gradle
 
 import java.nio.file.Files
-import java.util.Properties
 import org.gradle.testkit.runner.GradleRunner
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -10,9 +9,7 @@ class VerificationPluginTest {
     @Test fun `resolve the published plugin marker and configure checks in a separate build`() {
         val directory = Files.createTempDirectory("verification-consumer").toFile()
         val repository = System.getProperty("verification.testRepository")
-        val version = Properties().also { properties ->
-            requireNotNull(javaClass.getResourceAsStream("/verification-version.properties")).use { properties.load(it) }
-        }.getProperty("version")
+        val version = System.getProperty("verification.testVersion")
         directory.resolve("settings.gradle.kts").writeText("""
             pluginManagement {
                 repositories {
@@ -27,6 +24,9 @@ class VerificationPluginTest {
         directory.resolve("sample.lsl").writeText("libsl \"1.0.0\"; library Example version \"1\";")
         directory.resolve("build.gradle.kts").writeText("""
             plugins { id("ru.vpa.porting.verification") version "$version" }
+            check(configurations.getByName("testImplementation").dependencies.any {
+                it.name == "verification-jvm" && it.version == "$version"
+            })
             verification {
                 checks.register("sample") {
                     adapterClass.set("example.SampleAdapter")

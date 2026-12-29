@@ -1,6 +1,5 @@
 package ru.vpa.porting.verification.gradle
 
-import java.util.Properties
 import javax.inject.Inject
 import org.gradle.api.Named
 import org.gradle.api.NamedDomainObjectContainer
@@ -51,9 +50,7 @@ class VerificationPlugin : Plugin<Project> {
         project.pluginManager.apply("java")
         val extension = project.extensions.create("verification", VerificationExtension::class.java)
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("spec-verification/run-${System.currentTimeMillis()}"))
-        val version = Properties().also { properties ->
-            requireNotNull(javaClass.getResourceAsStream("/verification-version.properties")).use { properties.load(it) }
-        }.getProperty("version")
+        val version = requireNotNull(javaClass.`package`.implementationVersion) { "Missing plugin jar version" }
         project.repositories.mavenCentral()
         project.repositories.maven { repository -> repository.setUrl("https://jitpack.io") }
         project.repositories.maven { repository ->
@@ -61,10 +58,6 @@ class VerificationPlugin : Plugin<Project> {
             repository.setUrl(project.providers.gradleProperty("verificationRepository")
                 .getOrElse("https://raw.githubusercontent.com/vpa-porting/semantic-porting-verification/maven"))
             repository.content { it.includeModule("ru.vpa.porting", "verification-core"); it.includeModule("ru.vpa.porting", "verification-jvm") }
-            if (repository.url.host == "maven.pkg.github.com") repository.credentials { credentials ->
-                credentials.username = project.providers.gradleProperty("gpr.user").orElse(project.providers.environmentVariable("GITHUB_ACTOR")).orNull
-                credentials.password = project.providers.gradleProperty("gpr.key").orElse(project.providers.environmentVariable("GITHUB_TOKEN")).orNull
-            }
         }
         project.dependencies.add("testImplementation", "ru.vpa.porting:verification-jvm:$version")
         val aggregate = project.tasks.register("verifySpecifications") { task ->
@@ -81,7 +74,7 @@ class VerificationPlugin : Plugin<Project> {
                 execution.description = "Runs ${check.name} with its configured adapter."
                 execution.dependsOn(project.tasks.named(sourceSets.getByName("test").classesTaskName))
                 execution.classpath = sourceSets.getByName("test").runtimeClasspath
-                execution.mainClass.set("ru.vpa.porting.verification.jvm.VerificationMain")
+                execution.mainClass.set("ru.vpa.porting.verification.VerificationSession")
                 execution.javaLauncher.set(toolchains.launcherFor { it.languageVersion.set(JavaLanguageVersion.of(extension.javaVersion.get())) })
                 execution.doFirst {
                     fun value(name: String) = project.providers.gradleProperty("verification.$name").orNull

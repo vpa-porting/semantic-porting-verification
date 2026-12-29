@@ -5,11 +5,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class SpecificationRepairTest {
-    private val json = DaikonTrace.json
-    private val guard = listOf(Condition("limit", "<=", json.toJsonTree(-1)))
+    private val guard = listOf(Condition("limit", "<=", -1))
     private fun row(input: Any, result: Any) = Observation(false, mapOf(
-        "data" to json.toJsonTree(input), "limit" to json.toJsonTree(-2),
-        "source_result" to json.toJsonTree(result), "source_exception" to json.toJsonTree("")))
+        "data" to input, "limit" to -2, "source_result" to result, "source_exception" to ""))
 
     @Test fun `use grammar locations and bindings while preserving the rest of the complete specification`() {
         val source = """

@@ -1,6 +1,5 @@
 package ru.vpa.porting.verification
 
-import com.google.gson.JsonParser
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -11,7 +10,12 @@ class VerificationSession(private val adapter: VerificationAdapter, private val 
     private val original = Path.of(options.sourceSpecification)
     private val programs = mutableListOf<VerificationProgram>()
     private fun prepare(file: Path) = adapter.prepare(file).also { programs += it }
-    private fun predicates(directory: Path) = JsonParser.parseString(Files.readString(directory.resolve("predicates.json"))).asJsonArray
+    private fun predicates(directory: Path) = DaikonTrace.readPredicates(directory)
+    private fun copyPredicates(from: Path, to: Path) {
+        for (name in listOf("predicates.json", "predicate-support.json")) {
+            if (Files.exists(from.resolve(name))) Files.copy(from.resolve(name), to.resolve(name))
+        }
+    }
 
     private fun execute(program: VerificationProgram, inputs: List<InputCase>, phase: String,
                         specification: Path = original): List<Observation> {
@@ -43,13 +47,15 @@ class VerificationSession(private val adapter: VerificationAdapter, private val 
             val baseline = prepare(original)
             if (options.replayDirectory != null) {
                 val from = Path.of(options.replayDirectory)
-                val schema = JsonParser.parseString(Files.readString(from.resolve("schema.json"))).asJsonObject
-                require(schema["method"].asString == subject.id) { "Saved observations describe another subject" }
+                val schema = DaikonTrace.readObject(from.resolve("schema.json"))
+                require(schema["method"] == subject.id && schema["columns"] == subject.columns) {
+                    "Saved observations describe another subject or observation schema"
+                }
                 val saved = DaikonTrace.read(from)
                 val cases = adapter.replayInputs(saved)
                 val rows = execute(baseline, cases, "replay")
                 native = root.resolve("replay")
-                Files.copy(from.resolve("predicates.json"), native.resolve("predicates.json"))
+                copyPredicates(from, native)
                 val conditions = candidateConditions(predicates(native), subject.id, subject.inputs)
                 writeAssessments(native, conditions, rows,
                     mapOf("changedObservations" to saved.zip(rows).count { (a, b) -> a != b }))
@@ -65,7 +71,7 @@ class VerificationSession(private val adapter: VerificationAdapter, private val 
             val validation = fresh(learning, options.seed)
             val checked = execute(baseline, validation, "validation")
             val output = root.resolve("validation")
-            Files.copy(native.resolve("predicates.json"), output.resolve("predicates.json"))
+            copyPredicates(native, output)
             if (rows.any { !it.matches }) {
                 val conditions = candidateConditions(predicates(native), subject.id, subject.inputs)
                 writeAssessments(native, conditions, rows)
@@ -152,7 +158,7 @@ class VerificationSession(private val adapter: VerificationAdapter, private val 
                 if (!Files.exists(output.resolve("observations.jsonl")))
                     DaikonTrace(subject.id, subject.columns, rows, subject.inputs, subject.bindings).write(output,
                         subject.metadata + mapOf("phase" to "refinement/$label/$phase"))
-                Files.copy(native.resolve("predicates.json"), output.resolve("predicates.json"))
+                copyPredicates(native, output)
                 writeAssessments(output, candidates, rows)
             }
             return mapOf("dataset" to label) + changes(old, after, hypothesis.conditions)
@@ -177,5 +183,26 @@ class VerificationSession(private val adapter: VerificationAdapter, private val 
             results.forEach { appendLine(it) }
         })
         check(passed) { "Candidate failed held-out checks; see $directory" }
+    }
+
+    /** CLI used by Gradle; the adapter can execute any language or external framework. */
+    companion object {
+        @JvmStatic fun main(args: Array<String>) {
+            require(args.size == 1) { "Usage: VerificationSession <configuration.json>" }
+            val config = DaikonTrace.readObject(Path.of(args[0]))
+            fun text(name: String) = config[name] as? String
+            val options = VerificationOptions(
+                sourceSpecification = requireNotNull(text("sourceSpecification")),
+                outputDirectory = requireNotNull(text("outputDirectory")), adapterClass = requireNotNull(text("adapterClass")),
+                mode = text("mode") ?: "infer", daikonJar = text("daikonJar"), replayDirectory = text("replayDirectory"),
+                suppliedSpecification = text("suppliedSpecification"), candidateSpecification = text("candidateSpecification"),
+                seed = (config["seed"] as? Number)?.toLong() ?: 1927, cases = (config["cases"] as? Number)?.toInt() ?: 200,
+                repair = config["repair"] as? Boolean ?: true, coverage = config["coverage"] as? Boolean ?: true,
+                framework = text("framework") ?: "direct", testMethod = text("testMethod") ?: "differential")
+            val type = Class.forName(options.adapterClass)
+            require(VerificationAdapter::class.java.isAssignableFrom(type)) { "Adapter must implement VerificationAdapter" }
+            val adapter = type.getConstructor(VerificationOptions::class.java).newInstance(options) as VerificationAdapter
+            VerificationSession(adapter, options).run()
+        }
     }
 }

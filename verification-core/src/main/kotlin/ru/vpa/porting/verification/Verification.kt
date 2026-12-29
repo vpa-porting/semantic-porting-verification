@@ -1,20 +1,49 @@
 package ru.vpa.porting.verification
 
-import com.google.gson.JsonElement
+import java.lang.reflect.Array as JavaArray
 import java.nio.file.Path
 import java.util.Random
 
-typealias InputCase = Map<String, JsonElement>
+/** Ordinary values: null, numbers, booleans, strings, arrays, lists and string-keyed maps. */
+typealias InputCase = Map<String, Any?>
 
-/** Stable identity for nested JSON inputs, independent of object field insertion order. */
-fun inputKey(input: InputCase): String {
-    fun key(value: JsonElement): String = when {
-        value.isJsonObject -> value.asJsonObject.entrySet().sortedBy { it.key }
-            .joinToString(",", "{", "}") { DaikonTrace.jsonText(it.key) + ":" + key(it.value) }
-        value.isJsonArray -> value.asJsonArray.joinToString(",", "[", "]") { key(it) }
-        else -> DaikonTrace.jsonText(value)
+/** Freeze mutable values before calling a function. Unknown objects require an explicit projection. */
+fun snapshot(value: Any?): Any? = when (value) {
+    null, is String, is Number, is Boolean -> value
+    is Char -> value.toString()
+    is Map<*, *> -> value.entries.associate { (key, item) ->
+        require(key is String) { "Observation map keys must be strings" }
+        key to snapshot(item)
+    }.toSortedMap()
+    is Iterable<*> -> value.map(::snapshot)
+    else -> {
+        require(value.javaClass.isArray) { "Provide an observation projection for ${value.javaClass.name}" }
+        (0 until JavaArray.getLength(value)).map { snapshot(JavaArray.get(value, it)) }
     }
-    return key(DaikonTrace.json.toJsonTree(input))
+}
+
+/** Stable identity also works after a JSON replay and ignores map insertion order. */
+fun inputKey(input: InputCase): String = valueKey(snapshot(input))
+
+private fun valueKey(value: Any?): String = when (value) {
+    null -> "null"
+    is String -> "s${value.length}:$value"
+    is Number -> value.toString().let { "n${it.length}:$it" }
+    is Boolean -> if (value) "true" else "false"
+    is List<*> -> value.joinToString(",", "[", "]") { valueKey(it) }
+    is Map<*, *> -> value.entries.joinToString(",", "{", "}") { valueKey(it.key) + valueKey(it.value) }
+    else -> error("Value was not projected: ${value.javaClass.name}")
+}
+
+/** Structural value equality, with no JSON serialization. */
+fun valuesEqual(a: Any?, b: Any?): Boolean {
+    fun equal(x: Any?, y: Any?): Boolean = when {
+        x is Number && y is Number -> x.toString() == y.toString()
+        x is List<*> && y is List<*> -> x.size == y.size && x.indices.all { equal(x[it], y[it]) }
+        x is Map<*, *> && y is Map<*, *> -> x.keys == y.keys && x.keys.all { equal(x[it], y[it]) }
+        else -> x == y
+    }
+    return equal(snapshot(a), snapshot(b))
 }
 
 data class VerificationOptions(
@@ -66,6 +95,8 @@ interface VerificationProgram : AutoCloseable {
 }
 
 /** Shared bounded generator. An adapter supplies domain values, not the verification algorithm. */
+// TODO: coverage-guided generation and deriving domain inputs from the formal specification.
+// A signature alone cannot identify valid encodings, shared instances or application state.
 fun uniqueInputs(previous: List<InputCase>, seed: Long, count: Int,
                  generate: (Random) -> InputCase, initial: List<InputCase> = emptyList()): List<InputCase> {
     require(count in 1..10_000)

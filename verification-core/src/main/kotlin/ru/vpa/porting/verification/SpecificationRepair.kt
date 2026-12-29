@@ -1,6 +1,5 @@
 package ru.vpa.porting.verification
 
-import com.google.gson.JsonElement
 import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.CommonTokenStream
 import org.antlr.v4.runtime.tree.ParseTree
@@ -17,19 +16,16 @@ fun specificationRepairs(source: String, owner: String, function: String, bindin
     fun nodes(tree: ParseTree): List<ParseTree> = listOf(tree) + (0 until tree.childCount).flatMap { nodes(tree.getChild(it)) }
     // ANTLR uses Unicode code-point offsets; Kotlin String ranges use UTF-16 offsets.
     fun offset(index: Int) = source.offsetByCodePoints(0, index)
-    fun literal(value: JsonElement): String? = when {
-        value.isJsonNull -> "null"
-        value.isJsonPrimitive -> DaikonTrace.jsonText(value)
-        value.isJsonArray -> value.asJsonArray.map { literal(it) }.let { items ->
+    fun literal(value: Any?): String? = when (val observed = snapshot(value)) {
+        null -> "null"
+        is String, is Number, is Boolean -> DaikonTrace.jsonText(observed)
+        is List<*> -> observed.map { literal(it) }.let { items ->
             if (items.any { it == null }) null else items.joinToString(", ", "[", "]")
         }
         else -> null
     }
     require(conditions.isNotEmpty() && limit > 0)
-    val guard = conditions.joinToString(" && ") {
-        require(it.operator in setOf("==", "<=", ">="))
-        "((${bindings[it.variable] ?: error("No LibSL binding for ${it.variable}")}) ${it.operator} ${literal(it.constant) ?: error("Unsupported constant")})"
-    }
+    val guard = conditions.joinToString(" && ") { it.libsl(bindings) }
     val parser = LibSLParser(CommonTokenStream(LibSLLexer(CharStreams.fromString(source))))
     val file = parser.file()
     require(parser.numberOfSyntaxErrors == 0) { "Invalid source LibSL" }
@@ -39,12 +35,12 @@ fun specificationRepairs(source: String, owner: String, function: String, bindin
     val statements = nodes(declaration).filterIsInstance<LibSLParser.FunctionBodyStatementContext>()
     val affected = rows.filter { row -> conditions.all { it.test(row.values) == true } }
     require(affected.isNotEmpty())
-    val values = affected.map { it.values.getValue(resultField) }.distinctBy { it.toString() }
+    val values = affected.map { it.values.getValue(resultField) }.distinctBy { inputKey(mapOf("result" to it)) }
     val expressions = buildList {
-        if (affected.all { it.values[exceptionField]?.asString == "" } && values.size == 1)
+        if (affected.all { it.values[exceptionField] == "" } && values.size == 1)
             literal(values.single())?.let { add(it) }
         for ((field, expression) in bindings) {
-            if (affected.all { it.values[field]?.toString() == it.values[resultField]?.toString() }) add(expression)
+            if (affected.all { field in it.values && valuesEqual(it.values[field], it.values[resultField]) }) add(expression)
         }
         for (statement in statements) {
             val assignment = statement.variableAssignment() ?: continue

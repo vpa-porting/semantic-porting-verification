@@ -20,11 +20,12 @@ gradlePlugin {
         }
     }
 }
-tasks.processResources { filesMatching("verification-version.properties") { expand("version" to project.version) } }
+tasks.jar { manifest.attributes["Implementation-Version"] = project.version }
 tasks.test {
     useJUnitPlatform()
     dependsOn(":verification-core:publishAllPublicationsToValidationRepository",
         ":verification-jvm:publishAllPublicationsToValidationRepository", "publishAllPublicationsToValidationRepository")
     systemProperty("verification.testRepository", rootProject.layout.buildDirectory.dir("maven-repository").get().asFile.toURI())
     systemProperty("verification.testGradleHome", gradle.gradleUserHomeDir.absolutePath)
+    systemProperty("verification.testVersion", project.version)
 }

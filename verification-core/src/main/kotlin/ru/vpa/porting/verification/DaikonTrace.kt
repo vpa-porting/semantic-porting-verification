@@ -1,7 +1,7 @@
 package ru.vpa.porting.verification
 
 import com.google.gson.GsonBuilder
-import com.google.gson.JsonElement
+import com.google.gson.ToNumberPolicy
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -10,13 +10,18 @@ import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 import javax.tools.ToolProvider
 
-/** Values are JSON, not JVM objects: another language can produce the same observations. */
-data class Observation(val matches: Boolean, val values: Map<String, JsonElement>)
+/** JSON is only a file format. Callers supply and inspect ordinary variable values. */
+data class Observation(val matches: Boolean, val values: Map<String, Any?>) {
+    override fun equals(other: Any?) = other is Observation && matches == other.matches && valuesEqual(values, other.values)
+    override fun hashCode() = 31 * matches.hashCode() + inputKey(values).hashCode()
+}
 
 class DaikonTrace(val method: String, val columns: Map<String, String>, val observations: List<Observation>,
                   val inputs: Set<String> = emptySet(), val bindings: Map<String, String> = emptyMap()) {
     companion object {
-        val json = GsonBuilder().serializeNulls().disableHtmlEscaping().create()
+        // Keep the codec private: neither callers nor predicate checks depend on Gson types.
+        private val json = GsonBuilder().serializeNulls().disableHtmlEscaping()
+            .setObjectToNumberStrategy(ToNumberPolicy.LAZILY_PARSED_NUMBER).create()
         private val types = setOf("int", "long", "boolean", "double", "java.lang.String")
         // Java substrings may contain an unpaired UTF-16 surrogate; preserve it in UTF-8 files.
         fun jsonText(value: Any?): String = buildString {
@@ -26,6 +31,11 @@ class DaikonTrace(val method: String, val columns: Map<String, String>, val obse
         }
         fun read(directory: Path): List<Observation> = Files.readAllLines(directory.resolve("observations.jsonl"))
             .filter { it.isNotBlank() }.map { json.fromJson(it, Observation::class.java) }
+        fun <T> readJson(text: String, type: Class<T>): T = json.fromJson(text, type)
+        @Suppress("UNCHECKED_CAST")
+        fun readObject(file: Path): Map<String, Any?> = readJson(Files.readString(file), Map::class.java) as Map<String, Any?>
+        fun readPredicates(directory: Path): List<Predicate> =
+            readJson(Files.readString(directory.resolve("predicates.json")), Array<Predicate>::class.java).toList()
     }
 
     init {
@@ -77,8 +87,8 @@ class DaikonTrace(val method: String, val columns: Map<String, String>, val obse
                         // Daikon requires an array parent. Its identity is unobserved, never fabricated.
                         if (type.endsWith("[]")) out.appendLine("${name.removeSuffix("[..]")}\nnonsensical\n2")
                         out.appendLine(name)
-                        out.appendLine(if (value.isJsonNull) "nonsensical" else encode(type, value))
-                        out.appendLine(if (value.isJsonNull) "2" else "1")
+                        out.appendLine(if (value == null) "nonsensical" else encode(type, value))
+                        out.appendLine(if (value == null) "2" else "1")
                     }
                     out.appendLine()
                 }
@@ -88,27 +98,27 @@ class DaikonTrace(val method: String, val columns: Map<String, String>, val obse
         }
     }
 
-    private fun encode(type: String, value: JsonElement): String = when {
-        type.endsWith("[]") -> value.asJsonArray.joinToString(" ", "[", "]") {
-            require(!it.isJsonNull) { "Null array elements are not supported" }
+    private fun encode(type: String, value: Any): String = when {
+        type.endsWith("[]") -> (snapshot(value) as List<*>).joinToString(" ", "[", "]") {
+            requireNotNull(it) { "Null array elements are not supported" }
             encode(type.removeSuffix("[]"), it)
         }
         type == "boolean" -> {
-            require(value.asJsonPrimitive.isBoolean)
-            if (value.asBoolean) "1" else "0"
+            require(value is Boolean)
+            if (value) "1" else "0"
         }
         type == "int" || type == "long" -> {
-            require(value.asJsonPrimitive.isNumber)
-            if (type == "int") value.asBigDecimal.intValueExact().toString()
-            else value.asBigDecimal.longValueExact().toString()
+            require(value is Number)
+            if (type == "int") value.toString().toBigDecimal().intValueExact().toString()
+            else value.toString().toBigDecimal().longValueExact().toString()
         }
         type == "double" -> {
-            require(value.asJsonPrimitive.isNumber)
-            value.asDouble.also { require(it.isFinite()) }.toString()
+            require(value is Number)
+            value.toDouble().also { require(it.isFinite()) }.toString()
         }
         else -> {
-            require(value.asJsonPrimitive.isString)
-            jsonText(value.asString)
+            require(value is String)
+            jsonText(value)
         }
     }
 }
@@ -125,9 +135,9 @@ fun runDaikon(jar: Path, traces: List<Path>, directory: Path): Path {
     val command = listOf(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
         "-cp", jar.toAbsolutePath().toString(), "daikon.Daikon", "--nohierarchy",
         "-o", invariants.toString()) + traces.map { it.toString() }
-    Files.writeString(directory.resolve("command.json"), DaikonTrace.json.toJson(command))
+    Files.writeString(directory.resolve("command.json"), DaikonTrace.jsonText(command))
     fun hash(file: Path) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))
-    Files.writeString(directory.resolve("run.json"), DaikonTrace.json.toJson(mapOf(
+    Files.writeString(directory.resolve("run.json"), DaikonTrace.jsonText(mapOf(
         "jarSha256" to hash(jar), "tracesSha256" to traces.associate { it.toString() to hash(it) })))
     fun run(args: List<String>, log: Path) {
         val process = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(log.toFile()).start()
@@ -154,8 +164,8 @@ fun runDaikon(jar: Path, traces: List<Path>, directory: Path): Path {
     }
     val apiClasspath = classes.toString() + File.pathSeparator + dependencies
     val apiCommand = listOf(command.first(), "-cp", apiClasspath, "ru.vpa.porting.verification.DaikonPredicates",
-        invariants.toString(), predicates.toString())
-    Files.writeString(directory.resolve("api-command.json"), DaikonTrace.json.toJson(apiCommand))
+        invariants.toString(), predicates.toString(), directory.resolve("predicate-support.json").toString())
+    Files.writeString(directory.resolve("api-command.json"), DaikonTrace.jsonText(apiCommand))
     run(apiCommand, directory.resolve("api.txt"))
     check(Files.isRegularFile(predicates)) { "Daikon API produced no predicates file" }
     return output

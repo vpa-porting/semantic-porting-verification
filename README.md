@@ -4,8 +4,8 @@ Reusable differential testing, Daikon analysis, bounded LibSL refinement, and re
 
 The repository contains three independently usable modules:
 
-- `verification-core`: JSON observations, trace export, native Daikon API access, predicate evaluation, specification refinement, and reporting. It has no dependency on a migration frontend, JUnit, or a tested language.
-- `verification-jvm`: reflective JVM execution, isolated JaCoCo coverage, and the command-line host. Other languages can implement the same core adapter contract and call their own compiler, process, device, or test framework.
+- `verification-core`: observations, trace export, native Daikon API access, predicate evaluation, specification refinement, and reporting. It has no dependency on a migration frontend, JUnit, or a tested language.
+- `verification-jvm`: reflective JVM execution and isolated JaCoCo coverage. Other languages can implement the same core adapter contract and call their own compiler, process, device, or test framework.
 - `verification-gradle-plugin`: configured checks and opt-in Gradle tasks. It does not change `test` or add CI workflows.
 
 ## Connect the Gradle plugin
@@ -27,7 +27,7 @@ In `build.gradle.kts`:
 
 ```kotlin
 plugins {
-    id("ru.vpa.porting.verification") version "0.1.0-SNAPSHOT"
+    id("ru.vpa.porting.verification") version "0.1.1-SNAPSHOT"
 }
 
 verification {
@@ -73,9 +73,19 @@ interface VerificationProgram : AutoCloseable {
 }
 ```
 
-`InputCase` is a map of JSON values. `VerificationSubject` declares observation types, input roles, bindings from observed features to LibSL expressions, and the source function to refine. `planningEvidence` records the actual backend's checks; the core does not claim an SMT proof on behalf of an arbitrary adapter.
+`InputCase` is `Map<String, Any?>`: use ordinary values, without `JsonElement` or Gson conversions:
 
-For Java methods, extend `JvmVerificationAdapter` and implement its migration hook. The hook returns original and generated classes and evidence from the migration backend. The JVM module then handles argument decoding, method execution, values, exception classes, optional alias observations, and source-method coverage. Domain-specific input generation remains in the consumer.
+```kotlin
+val input: InputCase = mapOf("input" to "abc", "len" to -1)
+val predicate = Condition("len", "<=", -1)
+check(predicate.test(input) == true)
+```
+
+Values can be null, numbers, booleans, strings, arrays, lists, and string-keyed maps. Mutable values are copied before execution. Arbitrary objects require an explicit projection. Gson is a private file codec, used only for reports, replay and configuration; it does not implement comparisons or decode live method arguments.
+
+`VerificationSubject` declares observation types, input roles, bindings from observed features to LibSL expressions, and the source function to refine. `planningEvidence` records the actual backend's checks; the core does not claim an SMT proof on behalf of an arbitrary adapter.
+
+For Java methods, extend `JvmVerificationAdapter` and implement its migration hook. The hook returns original and generated classes and evidence from the migration backend. Given a `JvmCall`, the library generates the observation schema, input roles, null/length features, result/exception fields and array alias checks. There are no manual `JvmField` declarations. The consumer supplies the migration hook, test data and LibSL bindings for library actions: these cannot be recovered reliably from a method signature.
 
 The `framework` setting records the execution framework; the selected adapter implements its invocation. The built-in testing method is differential comparison. A non-JVM adapter can execute another language through JSON without using the JVM method adapter.
 
@@ -101,11 +111,15 @@ Properties override the extension for the selected check:
 
 `verification.output`, `verification.seed`, `verification.cases`, `verification.coverage`, and `verification.mode` also override settings. Use a specific check task when supplying a specification or replay directory in a project with multiple checks. Each run requires a fresh output directory; omitting it creates a timestamped directory under `build/spec-verification`.
 
-For programmatic use, add `ru.vpa.porting:verification-core:0.1.0-SNAPSHOT` or `ru.vpa.porting:verification-jvm:0.1.0-SNAPSHOT` from the same Maven repository and call `VerificationSession(adapter, options).run()`.
+For programmatic use, add `ru.vpa.porting:verification-core:0.1.1-SNAPSHOT` or `ru.vpa.porting:verification-jvm:0.1.1-SNAPSHOT` from the same Maven repository and call `VerificationSession(adapter, options).run()`.
 
 ## Reports and refinement
 
 `report.md` links the complete differing inputs and both outcomes, the exact Daikon input/command, its raw and native API output, coverage when provided by the adapter, and complete source/candidate/validated `.lsl` files. No patch is generated. `failure.json` records execution failures; reports are finalized on failure as well.
+
+`predicates.json` retains every invariant instance returned by the native API, including those Daikon would omit from printed output. Confidence/printing flags control which conditions enter repair search. Each unconverted instance has an explicit `todo` reason. `predicate-support.json` enumerates **every concrete invariant class in the selected jar**, including unregistered/disabled types. This runtime inventory also covers types introduced by another Daikon version, without maintaining a stale handwritten list.
+
+Structured evaluation and LibSL guards currently support integer bounds/nonzero, integer relations, string equality/inequality, and scalar/string finite sets. Remaining native families are explicit TODOs: floating-point tolerance and special values, sequence/quantified properties, arithmetic relations, string operations and logical compositions. Class-level support does not imply support for every representation: pointer/hashcode observations have their own instance-level TODO. Sequence predicates are never replaced with invented LibSL loops.
 
 The inference pipeline evaluates input predicates and bounded pairwise conjunctions. Refinement considers up to 16 guarded branches before existing semantic-action statement tails. Result expressions come from observed literals, input expressions, or existing specification expressions. Candidates are selected on saved cases; a new held-out set is evaluated once after selection. `validated.lsl` is exported only after the configured checks pass. If no differences are observed, the original specification can be copied unchanged. Unsupported repairs produce diagnostics and no validated copy.
 
@@ -113,14 +127,27 @@ The complete generated file preserves the original header, imports, other method
 
 Coverage measures the original configured method. JaCoCo branch counts exclude exception edges. Input generation is seeded; coverage does not yet guide mutation. Finite test agreement and an accepted migration plan are evidence relative to the recorded observations and formal models, not a universal equivalence proof against a black box.
 
-## Build and publish
+## Source map and checks
+
+| File | Responsibility |
+| --- | --- |
+| `Verification.kt` | Public values and adapter contract |
+| `VerificationSession.kt` | Execution stages, replay, validation and CLI |
+| `DaikonTrace.kt` + `DaikonPredicates.java` | Native input/output and full predicate inventory |
+| `PredicateChecks.kt` | Structured conditions and aggregation |
+| `SpecificationRepair.kt` | Placement before semantic actions and complete LibSL generation |
+| `VerificationReport.kt` | Report linking actual run artifacts |
+| `JvmVerificationAdapter.kt` + `JvmCoverage.kt` | Java invocation, automatic observations and coverage |
+| `VerificationPlugin.kt` | Gradle configuration and task registration |
+
+The remaining files are focused tests and standard Gradle build/wrapper files. Publication-specific Git automation and a separate CLI file have been removed.
 
 ```sh
 ./gradlew build
+./gradlew :verification-core:test -PdaikonJar=/path/to/daikon.jar # also checks the real API and registry
 ./gradlew publishAllPublicationsToValidationRepository  # build/maven-repository
-./gradlew publishMavenRepository                       # tested artifacts -> maven branch
 ```
 
-The public `maven` branch contains distribution artifacts separately from source changes and needs no GitHub Packages token for consumption. Publication uses ordinary Git push credentials. The optional GitHub Packages publication targets are also available for maintainers with the corresponding package permissions.
+The public `maven` branch contains distribution artifacts separately from source changes. Maintainers copy the standard Gradle Maven output to that branch; the testing library contains no Git publication code or CI workflow.
 
 For local integration, pass `-PverificationRepository=file:///absolute/path/to/build/maven-repository` to the consumer. A checkout can also be used in `pluginManagement { includeBuild("../semantic-porting-verification") }` for plugin development.

@@ -1,6 +1,5 @@
 package ru.vpa.porting.verification
 
-import com.google.gson.JsonParser
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -31,12 +30,12 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
         val command = daikon.resolve("command.json")
         if (Files.exists(command)) {
             link(command)
-            for (arg in JsonParser.parseString(Files.readString(command)).asJsonArray) {
-                if (arg.asString.endsWith(".dtrace")) link(Path.of(arg.asString))
+            for (arg in DaikonTrace.readJson(Files.readString(command), Array<String>::class.java)) {
+                if (arg.endsWith(".dtrace")) link(Path.of(arg))
             }
         } else appendLine("Daikon was not run for this dataset. Existing predicates, if present, are reused.")
         appendLine("\n## 3. Daikon output\n")
-        for (name in listOf("daikon.txt", "result.inv.gz", "predicates.json")) {
+        for (name in listOf("daikon.txt", "result.inv.gz", "predicates.json", "predicate-support.json")) {
             val file = daikon.resolve(name)
             if (Files.exists(file)) link(file)
         }
@@ -47,10 +46,18 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
                 "\nThe native predicates in predicates.json were reused from the earlier run."
             else -> "\nNo Daikon output is available for this dataset."
         })
+        if (Files.exists(daikon.resolve("predicates.json"))) {
+            val predicates = DaikonTrace.readPredicates(daikon)
+            val unsupported = predicates.filter { it.condition == null }
+            appendLine("\nStructured conditions: ${predicates.size - unsupported.size}/${predicates.size} observed invariant instances.")
+            appendLine("Unconverted predicates remain in predicates.json with explicit TODO reasons; predicate-support.json inventories every concrete invariant class in the selected jar.")
+            for ((kind, rows) in unsupported.groupBy { it.kind }.toSortedMap())
+                appendLine("- TODO `$kind`: ${rows.size} instances; ${rows.first().todo}")
+        }
         appendLine("\n## 4. Complete source specification and validation\n")
         val repair = directory.resolve("refinement")
         if (Files.exists(repair.resolve("refinement.json"))) {
-            val result = JsonParser.parseString(Files.readString(repair.resolve("refinement.json"))).asJsonObject
+            val result = DaikonTrace.readObject(repair.resolve("refinement.json"))
             appendLine("Candidate origin: ${result["candidateOrigin"] ?: "unavailable"}; validation: ${result["validationStatus"]}.\n")
             appendLine("Validation concerns the recorded and held-out test inputs. validated.lsl is exported only after successful checks.\n")
             for (name in listOf("original.lsl", "candidate.lsl", "validated.lsl", "refinement.json", "refinement.txt")) {

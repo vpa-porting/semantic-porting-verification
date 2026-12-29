@@ -1,30 +1,28 @@
 package ru.vpa.porting.verification
 
-import com.google.gson.JsonNull
-import com.google.gson.JsonParser
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.nio.file.Files
+import java.nio.file.Path
+import java.net.URLClassLoader
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class DaikonTraceTest {
     @Test fun `preserve values and split observations without feeding the label to Daikon`() {
-        val json = DaikonTrace.json
-        val values = mapOf("number" to json.toJsonTree(Long.MAX_VALUE),
-            "flag" to json.toJsonTree(false), "data[..]" to json.toJsonTree(intArrayOf(-128, 0, 127)),
-            "text" to json.toJsonTree("a\"\n\\b\ud800"), "unavailable" to JsonNull.INSTANCE)
-        val rows = listOf(Observation(true, values), Observation(false, values + ("data[..]" to json.toJsonTree(intArrayOf()))))
+        val values = mapOf("number" to Long.MAX_VALUE, "flag" to false, "data[..]" to intArrayOf(-128, 0, 127),
+            "text" to "a\"\n\\b\ud800", "unavailable" to null)
+        val rows = listOf(Observation(true, values), Observation(false, values + ("data[..]" to intArrayOf())))
         val directory = Files.createTempDirectory("daikon-trace")
         val files = DaikonTrace("foreign.function", mapOf("number" to "long", "flag" to "boolean",
             "data[..]" to "int[]", "text" to "java.lang.String", "unavailable" to "int"), rows).write(directory)
-        val saved = Files.readAllLines(directory.resolve("observations.jsonl")).map { JsonParser.parseString(it) }
-        assertEquals(rows.map { json.toJsonTree(it) }, saved)
         assertEquals(rows, DaikonTrace.read(directory))
         val differences = Files.readAllLines(directory.resolve("differences.jsonl"))
-        assertEquals(listOf(json.toJsonTree(rows[1])), differences.map { JsonParser.parseString(it) })
-        assertTrue(saved[0].asJsonObject.getAsJsonObject("values").get("unavailable").isJsonNull)
-        assertEquals("a\"\n\\b\ud800", saved[0].asJsonObject.getAsJsonObject("values")["text"].asString)
+        assertEquals(listOf(DaikonTrace.jsonText(rows[1])), differences)
+        val saved = DaikonTrace.read(directory)[0].values
+        assertEquals(null, saved["unavailable"])
+        assertEquals("a\"\n\\b\ud800", saved["text"])
         val matches = Files.readString(files[0])
         val mismatches = Files.readString(files[1])
         assertTrue(matches.contains("number\n9223372036854775807\n1"))
@@ -41,7 +39,38 @@ class DaikonTraceTest {
         }
         assertFailsWith<ArithmeticException> {
             DaikonTrace("example", mapOf("x" to "int"), listOf(Observation(true,
-                mapOf("x" to DaikonTrace.json.toJsonTree(1.5))))).write(Files.createTempDirectory("daikon-invalid"))
+                mapOf("x" to 1.5)))).write(Files.createTempDirectory("daikon-invalid"))
+        }
+    }
+
+    @Test fun `native API exports every observed invariant and inventories every registered type`() {
+        val configured = System.getProperty("daikonJar")
+        assumeTrue(configured != null, "Supply -PdaikonJar to exercise the native Daikon API")
+        val jar = Path.of(configured!!)
+        val directory = Files.createTempDirectory("native-daikon")
+        val rows = (0 until 60).map { i -> Observation(false, mapOf(
+            "x" to -(i % 10 + 1), "y" to i % 10 + 20, "text" to listOf("one", "two", "three")[i % 3],
+            "items[..]" to intArrayOf(i, i + 1))) }
+        val columns = mapOf("x" to "int", "y" to "int", "text" to "java.lang.String", "items[..]" to "int[]")
+        runDaikon(jar, DaikonTrace("native.example", columns, rows).write(directory), directory)
+        val predicates = DaikonTrace.readPredicates(directory)
+        assertTrue(predicates.all { it.condition != null || it.todo?.startsWith("TODO:") == true })
+        assertTrue(predicates.any { it.condition?.variable == "text" && it.condition.operator == "in" })
+        assertTrue(predicates.any { it.condition == null && it.kind.contains("sequence") })
+        for (predicate in predicates) {
+            val condition = predicate.condition ?: continue
+            if (condition.variable in columns && (condition.otherVariable == null || condition.otherVariable in columns))
+                assertTrue(rows.all { condition.test(it.values) == true }, predicate.display)
+        }
+        val support = DaikonTrace.readJson(Files.readString(directory.resolve("predicate-support.json")), Array<PredicateSupport>::class.java)
+        assertTrue(support.size > 100)
+        assertTrue(support.all { it.status == "supported" || it.todo?.startsWith("TODO:") == true })
+        URLClassLoader(arrayOf(jar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
+            val daikon = loader.loadClass("daikon.Daikon")
+            daikon.getMethod("setup_proto_invs").invoke(null)
+            val prototypes = daikon.getField("proto_invs").get(null) as List<*>
+            val catalog = support.map { it.kind }.toSet()
+            assertTrue(prototypes.all { it!!.javaClass.name in catalog })
         }
     }
 }

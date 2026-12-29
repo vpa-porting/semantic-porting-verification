@@ -1,17 +1,57 @@
 package ru.vpa.porting.verification.jvm
 
-import ru.vpa.porting.verification.DaikonTrace
-
-import com.google.gson.JsonParser
+import ru.vpa.porting.verification.*
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class CoverageTarget {
     fun choose(value: Int): Int = if (value < 0) -1 else 1
 }
 
+class OriginalArrayApi {
+    companion object {
+        @JvmStatic fun transform(data: ByteArray?, n: Int): ByteArray? {
+            require(n >= 0)
+            if (data != null && data.isNotEmpty()) data[0] = (data[0] + n).toByte()
+            return data
+        }
+    }
+}
+class GeneratedArrayApi {
+    companion object {
+        @JvmStatic fun transform(data: ByteArray?, n: Int) = OriginalArrayApi.transform(data, n)
+    }
+}
+
 class JvmCoverageTest {
+    @Test fun `derive observations and replay native values without exposing a JSON library`() {
+        val directory = Files.createTempDirectory("jvm-observations")
+        val specification = directory.resolve("source.lsl").also { Files.writeString(it, "fixture") }
+        val inputs = listOf(mapOf("data[..]" to byteArrayOf(1), "n" to 2), mapOf("data[..]" to null, "n" to -1))
+        val options = VerificationOptions(specification.toString(), directory.resolve("out").toString(), coverage = false)
+        val adapter = object : JvmVerificationAdapter(options, "jvm.fixture", JvmCall(
+            OriginalArrayApi::class.java.name, "transform", listOf("data[..]", "n"),
+            listOf(ByteArray::class.java, Int::class.javaPrimitiveType!!), ByteArray::class.java), inputs, { inputs[0] }) {
+            override fun migrate(specification: Path) = JvmMethods(OriginalArrayApi::class.java, GeneratedArrayApi::class.java)
+        }
+        adapter.use {
+            adapter.prepare(specification).use { program ->
+                val rows = program.observe(inputs, directory)
+                assertTrue(rows.all { it.matches })
+                assertEquals(1, (inputs[0]["data[..]"] as ByteArray)[0].toInt())
+                assertEquals(listOf<Byte>(1), rows[0].values["data[..]"])
+                assertEquals(listOf<Byte>(3), rows[0].values["source_result[..]"])
+                assertEquals(true, rows[0].values["source_aliases_input"])
+                assertEquals("java.lang.IllegalArgumentException", rows[1].values["source_exception"])
+                DaikonTrace(adapter.subject.id, adapter.subject.columns, rows).write(directory)
+                assertEquals(rows, program.observe(adapter.replayInputs(DaikonTrace.read(directory)), directory))
+            }
+        }
+    }
+
     @Test fun `record real branch probes and reset between datasets`() {
         JvmCoverage("ru.vpa.porting.verification.jvm.CoverageTarget", "choose", "(I)I").use { coverage ->
             val type = coverage.loader.loadClass("ru.vpa.porting.verification.jvm.CoverageTarget")
@@ -20,9 +60,9 @@ class JvmCoverageTest {
             val directory = Files.createTempDirectory("method-coverage")
             fun covered(): Int {
                 coverage.write(directory)
-                val result = JsonParser.parseString(Files.readString(directory.resolve("coverage.json"))).asJsonObject
-                assertEquals(2, result["totalBranches"].asInt)
-                return result["coveredBranches"].asInt
+                val result = DaikonTrace.readObject(directory.resolve("coverage.json"))
+                assertEquals(2, (result["totalBranches"] as Number).toInt())
+                return (result["coveredBranches"] as Number).toInt()
             }
             assertEquals(1, method.invoke(target, 0))
             assertEquals(1, covered())
