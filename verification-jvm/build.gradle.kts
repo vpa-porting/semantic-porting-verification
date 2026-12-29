@@ -1,0 +1,14 @@
+plugins {
+    kotlin("jvm")
+    `java-library`
+    `maven-publish`
+}
+kotlin { jvmToolchain(17) }
+java { withSourcesJar() }
+dependencies {
+    api(project(":verification-core"))
+    implementation("org.jacoco:org.jacoco.core:0.8.13")
+    testImplementation(kotlin("test"))
+}
+tasks.test { useJUnitPlatform() }
+publishing { publications { create<MavenPublication>("library") { from(components["java"]) } } }
