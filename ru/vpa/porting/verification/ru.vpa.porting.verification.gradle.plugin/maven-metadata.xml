@@ -1,9 +1,14 @@
-<?xml version='1.0' encoding='UTF-8'?>
+<?xml version='1.0' encoding='utf-8'?>
 <metadata>
   <groupId>ru.vpa.porting.verification</groupId>
   <artifactId>ru.vpa.porting.verification.gradle.plugin</artifactId>
   <versioning>
     <latest>0.2.0-SNAPSHOT</latest>
-    <versions><version>0.1.0-SNAPSHOT</version><version>0.1.1-SNAPSHOT</version><version>0.2.0-SNAPSHOT</version></versions><lastUpdated>20261229213531</lastUpdated>
+    <versions>
+      <version>0.1.0-SNAPSHOT</version>
+      <version>0.1.1-SNAPSHOT</version>
+      <version>0.2.0-SNAPSHOT</version>
+    </versions>
+    <lastUpdated>20261229223452</lastUpdated>
   </versioning>
 </metadata>
