@@ -62,6 +62,8 @@ fun assess(conditions: List<Condition>, rows: List<Observation>): Assessment {
 }
 
 /** Only pre-state conditions from the difference cohort; try atoms and pairs within a small budget. */
+// TODO: larger conjunctions, disjunctions between hypotheses, and output/state relations.
+// The search budget is explicit; exporting all native predicates does not mean trying every composition.
 fun candidateConditions(predicates: List<Predicate>, method: String, inputs: Set<String>, maxCandidates: Int = 128): List<List<Condition>> {
     require(maxCandidates > 0)
     val atoms = predicates.filter { it.programPoint == "$method.mismatches:::POINT" && it.justified != false && it.worthPrinting != false }

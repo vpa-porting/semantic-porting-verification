@@ -10,6 +10,8 @@ data class SpecificationRepair(val text: String, val guard: String, val expressi
                                val line: Int, val actions: List<String>)
 
 /** Grammar-bounded repair: reuse result expressions and observable literals, never invent library calls. */
+// TODO: multiple new branches, exception/state repairs, and richer result-expression synthesis.
+// Quantified sequence rules need modeled semantic actions; LibSL loops cannot be generated.
 fun specificationRepairs(source: String, owner: String, function: String, bindings: Map<String, String>,
                          conditions: List<Condition>, rows: List<Observation>, limit: Int = 16,
                          resultField: String = "source_result", exceptionField: String = "source_exception"): List<SpecificationRepair> {

@@ -49,7 +49,7 @@ class DaikonTraceTest {
         val jar = Path.of(configured!!)
         val directory = Files.createTempDirectory("native-daikon")
         val rows = (0 until 60).map { i -> Observation(false, mapOf(
-            "x" to -(i % 10 + 1), "y" to i % 10 + 20, "text" to listOf("one", "two", "three")[i % 3],
+            "x" to -(i % 10 + 1), "y" to i % 10 + 20, "text" to listOf("one\ud800", "two\n\"", "three")[i % 3],
             "items[..]" to intArrayOf(i, i + 1))) }
         val columns = mapOf("x" to "int", "y" to "int", "text" to "java.lang.String", "items[..]" to "int[]")
         runDaikon(jar, DaikonTrace("native.example", columns, rows).write(directory), directory)

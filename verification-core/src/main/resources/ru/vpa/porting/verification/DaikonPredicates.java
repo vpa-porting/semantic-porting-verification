@@ -100,6 +100,15 @@ public class DaikonPredicates {
         return result;
     }
 
+    private static String utf8Json(String json) {
+        var result = new StringBuilder();
+        for (char c : json.toCharArray()) {
+            if (Character.isSurrogate(c)) result.append(String.format("\\u%04x", (int) c));
+            else result.append(c);
+        }
+        return result.append('\n').toString();
+    }
+
     public static void main(String[] args) throws Exception {
         var points = FileIO.read_serialized_pptmap(Path.of(args[0]).toFile(), true);
         var predicates = new ArrayList<Predicate>();
@@ -116,8 +125,8 @@ public class DaikonPredicates {
         }
         predicates.sort(Comparator.comparing(Predicate::programPoint).thenComparing(Predicate::display));
         var json = new GsonBuilder().serializeNulls().setPrettyPrinting().disableHtmlEscaping().create();
-        Files.writeString(Path.of(args[1]), json.toJson(predicates) + "\n");
-        Files.writeString(Path.of(args[2]), json.toJson(inventory().values()) + "\n");
+        Files.writeString(Path.of(args[1]), utf8Json(json.toJson(predicates)));
+        Files.writeString(Path.of(args[2]), utf8Json(json.toJson(inventory().values())));
         System.out.println("Read " + predicates.size() + " predicates through the Daikon API -> " + args[1]);
     }
 }
