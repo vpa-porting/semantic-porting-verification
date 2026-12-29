@@ -3,13 +3,14 @@
   <groupId>ru.vpa.porting</groupId>
   <artifactId>verification-gradle-plugin</artifactId>
   <versioning>
-    <latest>0.3.0-SNAPSHOT</latest>
+    <latest>0.4.0-SNAPSHOT</latest>
     <versions>
       <version>0.1.0-SNAPSHOT</version>
       <version>0.1.1-SNAPSHOT</version>
       <version>0.2.0-SNAPSHOT</version>
       <version>0.3.0-SNAPSHOT</version>
+      <version>0.4.0-SNAPSHOT</version>
     </versions>
-    <lastUpdated>20261229224045</lastUpdated>
+    <lastUpdated>20261229224849</lastUpdated>
   </versioning>
 </metadata>
