@@ -20,7 +20,7 @@ Keep gradlePluginPortal(), mavenCentral() and maven("https://jitpack.io") there 
 In build.gradle.kts:
 
 ```kotlin
-plugins { id("ru.vpa.porting.verification") version "0.3.0-SNAPSHOT" }
+plugins { id("ru.vpa.porting.verification") version "0.4.0-SNAPSHOT" }
 
 verification {
     backendClass.set("example.JavaMigrationBackend")
@@ -50,7 +50,7 @@ Generated proxies contain one source-library call, so the framework requires exa
 
 Automatic domains currently support strings/CharSequence, byte arrays, booleans and integers. They cover null/empty values, UTF-16 examples, bounded integer boundaries and varied byte contents. Empty public static final byte-array fields are included as shared-reference inputs. The generator uses types rather than inferring domain semantics or proving specification preconditions. Complex objects, instance receivers and void/state-only operations require a custom adapter; unsupported cases fail explicitly.
 
-Domains form a bounded Cartesian product. New inputs are generated independently with a recorded seed. The built-in random generator uses integers in -1024..1024; `maxSize` and `alphabet` configure arrays/strings. Override a discovered domain with `inputs.put("len", listOf(-100, -1, 0, 1, 100))` when needed. For manually authored callers, set `sourceDirectory` and provide the complete `parameter(...)` list. Array notation is added internally. `staticField("package.Type.FIELD")` preserves a shared reference through replay. Mutable shared state requires a custom reset/isolation policy.
+Domains form a bounded Cartesian product. New inputs are generated independently with a recorded seed. The generator mixes short lengths, powers of two and random lengths up to an internal limit of 2048 bytes/code points. Strings mix characters from seed examples, ASCII and Unicode scalar values; no per-library alphabet or size configuration is required. Integers range over -1024..1024. These are generation budgets, not inferred function preconditions. Override a discovered seed domain with `inputs.put("len", listOf(-100, -1, 0, 1, 100))` when needed. For manually authored callers, set `sourceDirectory` and provide the complete `parameter(...)` list. Array notation is added internally. `staticField("package.Type.FIELD")` preserves a shared reference through replay. Mutable shared state requires a custom reset/isolation policy.
 
 The library derives observations, null/length features, result/exception fields and array alias checks from the signature. Bindings for library semantic actions stay explicit if a repair needs derived features. Values are ordinary Kotlin/Java values; Gson is a private file codec. No library-specific generators or migration rules are embedded in the framework.
 
@@ -59,6 +59,7 @@ The library derives observations, null/length features, result/exception fields 
 ```sh
 ./gradlew --refresh-dependencies verifyLeft -PdaikonJar=/path/to/daikon.jar
 ./gradlew verifySpecifications                         # all configured corpora
+./gradlew verifyLeft -Pverification.mode=differential   # compare only; no Daikon jar required
 ./gradlew verifyLeft -Pverification.repair=false        # observe and infer only
 ./gradlew verifyLeft -Pverification.replay=/path/to/validation
 ./gradlew verifyLeft -Pverification.sourceSpec=/path/to/validated.lsl
@@ -76,6 +77,14 @@ For another language/platform, implement `VerificationAdapter` / `VerificationPr
 4. `DaikonTrace.kt` / `DaikonPredicates.java` / `VerificationReport.kt`: native input/output and reports.
 5. `JvmCorpusAdapter.kt`: method discovery, proxy generation and migration boundary; `JvmCompiler.kt`: compilation/resource ownership; `JvmVerificationAdapter.kt` / `JvmCoverage.kt`: execution/observations.
 6. `VerificationPlugin.kt`: Gradle wiring only.
+
+The call path is `VerificationPlugin.apply` → `VerificationSession.main` → `JvmCorpusAdapter.resolveConfiguration` → backend `describe` → `VerificationSession.run` → `JvmVerificationAdapter.prepare` → `JvmCorpusAdapter.migrate/generateProxy` → backend `migrate` → `JvmCompiler.compileAndLoad` → `VerificationProgram.observe`.
+
+The Java backend reuses `LSLParser.parse`, `LibModel.mkModel`, `toJavaType` and the top-level `porting.tool.migrate` function. The migrator resolves the source call with JavaParser, calls the existing core's `Solver.solve` and `buildMigrationPlan`, then `Generator.generate` emits the target Java code. It currently chooses the first returned plan. Neither `MainKt` nor the old `CorpusHarness`/JUnit/Jazzer pipeline is invoked by verification.
+
+Both proxies are executed by reflection with independently reconstructed arguments. Comparison covers structural return values, exact exception classes, and whether an array result is the first argument by reference. Exception messages, arbitrary object state, post-call argument mutations and the complete alias graph are not compared. JaCoCo measures source-library coverage; it does not steer generation yet.
+
+In infer mode, `DaikonTrace.write` exports labeled matches/mismatches and `runDaikon` invokes Daikon and its native invariant API. Daikon receives observations rather than program code. `generateCandidateConditions`/`evaluateConditions` assess predicates; `generateSpecificationRepairs` proposes bounded edits before semantic-action statement tails. Each candidate re-enters the real migration/compiler/execution path. Separate SMT predicate queries and causal localization are not implemented; placement is a heuristic validated against saved and disjoint test data.
 
 `report.md` links all differing inputs and both outcomes, coverage, exact Daikon inputs/commands, native predicates and full original/candidate/validated .lsl files. No patch is generated. Reports are finalized on failure as well.
 

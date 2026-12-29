@@ -53,8 +53,6 @@ data class JvmCorpusConfiguration(
     val bindings: Map<String, String> = emptyMap(),
     val wrapperClass: String = "Api",
     val expectedCalls: Int = 0,
-    val maxSize: Int = 40,
-    val alphabet: String = "abcdefghijklmnopqrstuvwxyz0123456789\u0000\ud83d\ude00",
 ) {
     fun parameterTypes(): List<Class<*>> = parameters.values.map(::resolveJvmType)
 
@@ -95,19 +93,43 @@ data class JvmCorpusConfiguration(
                 when {
                     !type.isPrimitive && random.nextInt(5) == 0 -> null
                     type == ByteArray::class.java ->
-                        ByteArray(random.nextInt(maxSize + 1)).also(random::nextBytes)
+                        ByteArray(randomSize(random)).also(random::nextBytes)
                     type == String::class.java || type == CharSequence::class.java ->
-                        buildString {
-                            repeat(random.nextInt(maxSize + 1)) {
-                                append(alphabet[random.nextInt(alphabet.length)])
-                            }
-                        }
+                        randomString(name, random)
                     type == Boolean::class.javaPrimitiveType -> random.nextBoolean()
                     type == Int::class.javaPrimitiveType -> random.nextInt(2049) - 1024
                     else -> error("Configure an adapter for random ${type.name} inputs")
                 }
             name to value
         }
+
+    private fun randomSize(random: Random): Int =
+        when (random.nextInt(3)) {
+            0 -> random.nextInt(17)
+            1 -> 1 shl random.nextInt(12)
+            else -> random.nextInt(2049)
+        }
+
+    private fun randomString(name: String, random: Random): String {
+        val examples = inputs[name].orEmpty().filterIsInstance<String>().filter { it.isNotEmpty() }
+        val example = examples.takeIf { it.isNotEmpty() }?.let { it[random.nextInt(it.size)] }
+        val points = example?.codePoints()?.toArray()
+        val profile = random.nextInt(3)
+        return buildString {
+            repeat(randomSize(random)) {
+                val point =
+                    when {
+                        profile == 0 && points != null -> points[random.nextInt(points.size)]
+                        profile == 2 ->
+                            random.nextInt(0x110000 - 0x800).let {
+                                if (it >= 0xD800) it + 0x800 else it
+                            }
+                        else -> random.nextInt(128)
+                    }
+                appendCodePoint(point)
+            }
+        }
+    }
 }
 
 /** The default JVM adapter is configured entirely through the verification Gradle block. */
@@ -131,10 +153,6 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
 
     private val backend =
         Class.forName(corpus.backendClass).getConstructor().newInstance() as JvmMigrationBackend
-
-    init {
-        require(corpus.maxSize in 1..10_000 && corpus.alphabet.isNotEmpty())
-    }
 
     override fun migrate(specification: Path): JvmMethods {
         val directory = Path.of(corpus.directory)

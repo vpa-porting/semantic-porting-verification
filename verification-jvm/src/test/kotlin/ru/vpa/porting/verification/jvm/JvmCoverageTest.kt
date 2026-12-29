@@ -2,12 +2,14 @@ package ru.vpa.porting.verification.jvm
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
 import ru.vpa.porting.verification.DaikonTrace
 import ru.vpa.porting.verification.VerificationOptions
+import ru.vpa.porting.verification.inputKey
 import ru.vpa.porting.verification.uniqueInputs
 
 class CoverageTarget {
@@ -128,6 +130,47 @@ class JvmCoverageTest {
         assertEquals(200, validation.size)
         assertEquals(200, holdout.size)
         assertTrue(validation.toSet().intersect(holdout.toSet()).isEmpty())
+    }
+
+    @Test
+    fun `generate varied reproducible inputs without corpus tuning`() {
+        val config =
+            JvmCorpusConfiguration(
+                "fixture",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                linkedMapOf("text" to "java.lang.String", "data[..]" to "byte[]"),
+                mapOf("text" to listOf(null, "", "ab", "😀"), "data[..]" to listOf(null)),
+                emptyList(),
+                emptyList(),
+            )
+        fun generate(): List<Map<String, Any?>> {
+            val random = Random(1927)
+            return List(512) { config.randomInput(random) }
+        }
+        val inputs = generate()
+        assertEquals(inputs.map(::inputKey), generate().map(::inputKey))
+        assertTrue(inputs.any { it["text"] == null })
+        val strings = inputs.mapNotNull { it["text"] as? String }
+        assertTrue(strings.any { it.isEmpty() })
+        assertTrue(strings.any { it.isNotEmpty() && it.all { c -> c in "ab" } })
+        assertTrue(strings.any { it.codePoints().anyMatch { c -> c > 127 } })
+        assertTrue(
+            strings.all {
+                it.codePointCount(0, it.length) <= 2048 &&
+                    it.codePoints().noneMatch { c -> c in 0xD800..0xDFFF }
+            }
+        )
+        assertTrue(inputs.any { it["data[..]"] == null })
+        val arrays = inputs.mapNotNull { it["data[..]"] as? ByteArray }
+        assertTrue(arrays.any { it.isEmpty() })
+        assertTrue(arrays.any { it.size in 1..16 })
+        assertTrue(arrays.any { it.size >= 1024 })
+        assertTrue(arrays.all { it.size <= 2048 })
     }
 
     @Test

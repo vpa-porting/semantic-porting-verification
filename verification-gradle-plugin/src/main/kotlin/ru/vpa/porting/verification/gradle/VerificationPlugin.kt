@@ -35,8 +35,6 @@ abstract class VerificationCheck @Inject constructor(private val checkName: Stri
     abstract val inputs: MapProperty<String, List<Any?>>
     abstract val bindings: MapProperty<String, String>
     abstract val expectedCalls: Property<Int>
-    abstract val maxSize: Property<Int>
-    abstract val alphabet: Property<String>
     abstract val framework: Property<String>
     abstract val testMethod: Property<String>
     abstract val mode: Property<String>
@@ -50,8 +48,6 @@ abstract class VerificationCheck @Inject constructor(private val checkName: Stri
         method.convention("")
         bindings.convention(emptyMap())
         expectedCalls.convention(0)
-        maxSize.convention(40)
-        alphabet.convention("abcdefghijklmnopqrstuvwxyz0123456789\u0000\ud83d\ude00")
         framework.convention("direct")
         testMethod.convention("differential")
         mode.convention("infer")
@@ -192,8 +188,6 @@ class VerificationPlugin : Plugin<Project> {
                                 libraries = libraries.files.map { it.absolutePath },
                                 classpath = execution.classpath.files.map { it.absolutePath },
                                 expectedCalls = check.expectedCalls.get(),
-                                maxSize = check.maxSize.get(),
-                                alphabet = check.alphabet.get(),
                             )
                         val configs =
                             project.layout.buildDirectory.dir("verification-config").get().asFile
