@@ -110,7 +110,7 @@ class VerificationPluginTest {
             report.parentFile.resolve("programs").walkTopDown().first {
                 it.name == "Api.java" && it.path.contains("/source/")
             }
-        assertTrue(proxy.readText().contains("java.util.Arrays.copyOf(arg0, arg1)"))
+        assertTrue(proxy.readText().contains("java.util.Arrays.copyOf(data, size)"))
         assertTrue(report.resolveSibling("method.json").readText().contains("data[..]"))
     }
 }

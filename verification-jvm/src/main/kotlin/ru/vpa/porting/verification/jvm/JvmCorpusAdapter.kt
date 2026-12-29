@@ -4,6 +4,7 @@ import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Random
+import javax.lang.model.SourceVersion
 import ru.vpa.porting.verification.DaikonTrace
 import ru.vpa.porting.verification.InputCase
 import ru.vpa.porting.verification.VerificationOptions
@@ -102,7 +103,7 @@ data class JvmCorpusConfiguration(
                             }
                         }
                     type == Boolean::class.javaPrimitiveType -> random.nextBoolean()
-                    type == Int::class.javaPrimitiveType -> random.nextInt(129) - 64
+                    type == Int::class.javaPrimitiveType -> random.nextInt(2049) - 1024
                     else -> error("Configure an adapter for random ${type.name} inputs")
                 }
             name to value
@@ -285,11 +286,15 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
             require(corpus.wrapperClass.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
                 "Use a simple proxy class name"
             }
+            val names = corpus.parameters.keys.map { it.removeSuffix("[..]") }
+            require(names.all { SourceVersion.isIdentifier(it) && !SourceVersion.isKeyword(it) }) {
+                "Proxy parameters must have valid Java names"
+            }
             val declarations =
                 method.parameterTypes.mapIndexed { index, type ->
-                    "${type.canonicalName} arg$index"
+                    "${type.canonicalName} ${names[index]}"
                 }
-            val arguments = method.parameterTypes.indices.joinToString { "arg$it" }
+            val arguments = names.joinToString()
             return """
                 public class ${corpus.wrapperClass} {
                     public static ${method.returnType.canonicalName} ${method.name}(${declarations.joinToString()}) throws Throwable {

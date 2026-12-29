@@ -8,6 +8,7 @@ import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
 import ru.vpa.porting.verification.DaikonTrace
 import ru.vpa.porting.verification.VerificationOptions
+import ru.vpa.porting.verification.uniqueInputs
 
 class CoverageTarget {
     fun choose(value: Int): Int = if (value < 0) -1 else 1
@@ -103,6 +104,30 @@ class JvmCoverageTest {
             )
         )
         assertFailsWith<IllegalArgumentException> { JvmCorpusAdapter(options) }
+    }
+
+    @Test
+    fun `generate two disjoint integer validation datasets`() {
+        val config =
+            JvmCorpusConfiguration(
+                "fixture",
+                "",
+                "",
+                "",
+                "",
+                "java.lang.Math",
+                "abs",
+                mapOf("value" to "int"),
+                mapOf("value" to ((-8..8).toList() + 64)),
+                emptyList(),
+                emptyList(),
+            )
+        val learning = config.learningInputs()
+        val validation = uniqueInputs(learning, 42, 200, config::randomInput)
+        val holdout = uniqueInputs(learning + validation, 43, 200, config::randomInput)
+        assertEquals(200, validation.size)
+        assertEquals(200, holdout.size)
+        assertTrue(validation.toSet().intersect(holdout.toSet()).isEmpty())
     }
 
     @Test
