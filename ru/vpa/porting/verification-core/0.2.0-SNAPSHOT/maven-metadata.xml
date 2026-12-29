@@ -3,32 +3,32 @@
   <groupId>ru.vpa.porting</groupId>
   <artifactId>verification-core</artifactId>
   <versioning>
-    <lastUpdated>20261229211915</lastUpdated>
+    <lastUpdated>20261229212604</lastUpdated>
     <snapshot>
-      <timestamp>20261229.211915</timestamp>
-      <buildNumber>1</buildNumber>
+      <timestamp>20261229.212604</timestamp>
+      <buildNumber>2</buildNumber>
     </snapshot>
     <snapshotVersions>
       <snapshotVersion>
-        <extension>jar</extension>
-        <value>0.2.0-20261229.211915-1</value>
-        <updated>20261229211915</updated>
+        <extension>pom</extension>
+        <value>0.2.0-20261229.212604-2</value>
+        <updated>20261229212604</updated>
       </snapshotVersion>
       <snapshotVersion>
-        <extension>pom</extension>
-        <value>0.2.0-20261229.211915-1</value>
-        <updated>20261229211915</updated>
+        <extension>module</extension>
+        <value>0.2.0-20261229.212604-2</value>
+        <updated>20261229212604</updated>
       </snapshotVersion>
       <snapshotVersion>
         <classifier>sources</classifier>
         <extension>jar</extension>
-        <value>0.2.0-20261229.211915-1</value>
-        <updated>20261229211915</updated>
+        <value>0.2.0-20261229.212604-2</value>
+        <updated>20261229212604</updated>
       </snapshotVersion>
       <snapshotVersion>
-        <extension>module</extension>
-        <value>0.2.0-20261229.211915-1</value>
-        <updated>20261229211915</updated>
+        <extension>jar</extension>
+        <value>0.2.0-20261229.212604-2</value>
+        <updated>20261229212604</updated>
       </snapshotVersion>
     </snapshotVersions>
   </versioning>
