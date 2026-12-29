@@ -3,16 +3,16 @@
   <groupId>ru.vpa.porting.verification</groupId>
   <artifactId>ru.vpa.porting.verification.gradle.plugin</artifactId>
   <versioning>
-    <lastUpdated>20261229182032</lastUpdated>
+    <lastUpdated>20261229182525</lastUpdated>
     <snapshot>
-      <timestamp>20261229.182032</timestamp>
-      <buildNumber>1</buildNumber>
+      <timestamp>20261229.182525</timestamp>
+      <buildNumber>2</buildNumber>
     </snapshot>
     <snapshotVersions>
       <snapshotVersion>
         <extension>pom</extension>
-        <value>0.1.1-20261229.182032-1</value>
-        <updated>20261229182032</updated>
+        <value>0.1.1-20261229.182525-2</value>
+        <updated>20261229182525</updated>
       </snapshotVersion>
     </snapshotVersions>
   </versioning>
