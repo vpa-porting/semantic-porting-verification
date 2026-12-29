@@ -5,7 +5,8 @@ import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
-import ru.vpa.porting.verification.*
+import ru.vpa.porting.verification.DaikonTrace
+import ru.vpa.porting.verification.VerificationOptions
 
 class CoverageTarget {
     fun choose(value: Int): Int = if (value < 0) -1 else 1

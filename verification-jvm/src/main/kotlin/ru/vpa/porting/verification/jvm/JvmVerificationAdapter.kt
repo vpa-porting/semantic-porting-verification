@@ -6,7 +6,15 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Random
 import org.objectweb.asm.Type
-import ru.vpa.porting.verification.*
+import ru.vpa.porting.verification.InputCase
+import ru.vpa.porting.verification.Observation
+import ru.vpa.porting.verification.VerificationAdapter
+import ru.vpa.porting.verification.VerificationOptions
+import ru.vpa.porting.verification.VerificationProgram
+import ru.vpa.porting.verification.VerificationSubject
+import ru.vpa.porting.verification.snapshotValue
+import ru.vpa.porting.verification.uniqueInputs
+import ru.vpa.porting.verification.valuesEqual
 
 data class JvmCall(
     val owner: String,

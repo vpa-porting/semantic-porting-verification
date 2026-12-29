@@ -3,7 +3,9 @@ package ru.vpa.porting.verification.jvm
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Random
-import ru.vpa.porting.verification.*
+import ru.vpa.porting.verification.DaikonTrace
+import ru.vpa.porting.verification.InputCase
+import ru.vpa.porting.verification.VerificationOptions
 
 data class JvmMigrationRequest(
     val sourceDirectory: Path,
