@@ -3,6 +3,7 @@ package ru.vpa.porting.verification.jvm
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
 import ru.vpa.porting.verification.DaikonTrace
@@ -31,7 +32,79 @@ class GeneratedArrayApi {
     }
 }
 
+class DescriptorBackend : JvmMigrationBackend {
+    override fun migrate(request: JvmMigrationRequest): JvmMigrationResult =
+        error("Not used by discovery tests")
+
+    override fun describe(sourceSpecification: Path) =
+        listOf(
+            JvmFunction(
+                "java.util.Arrays",
+                "copyOf",
+                linkedMapOf("data" to "byte[]", "size" to "int"),
+            ),
+            JvmFunction(
+                "java.util.Arrays",
+                "copyOf",
+                linkedMapOf("data" to "int[]", "size" to "int"),
+            ),
+        )
+}
+
 class JvmCoverageTest {
+    @Test
+    fun `infer modeled parameters and require disambiguation of overloads`() {
+        val root = Files.createTempDirectory("proxy-discovery")
+        val specification = root.resolve("source.lsl").also { Files.writeString(it, "fixture") }
+        val config =
+            JvmCorpusConfiguration(
+                "fixture",
+                root.toString(),
+                "",
+                "target.lsl",
+                DescriptorBackend::class.java.name,
+                "java.util.Arrays",
+                "copyOf",
+                emptyMap(),
+                emptyMap(),
+                emptyList(),
+                emptyList(),
+            )
+        val file = root.resolve("configuration.json")
+        fun configure(configuration: JvmCorpusConfiguration) =
+            Files.writeString(file, DaikonTrace.jsonText(configuration))
+        val options =
+            VerificationOptions(
+                specification.toString(),
+                root.resolve("output").toString(),
+                adapterConfiguration = file.toString(),
+                coverage = false,
+            )
+        configure(config)
+        assertFailsWith<IllegalArgumentException> { JvmCorpusAdapter(options) }
+        configure(config.copy(owner = "", method = "copyOf(byte[], int)"))
+        JvmCorpusAdapter(options).use { adapter ->
+            assertEquals(108, adapter.learningInputs().size)
+            assertEquals("data", adapter.subject.bindings["data[..]"])
+        }
+        configure(
+            config.copy(
+                owner = "",
+                method = "copyOf(byte[], int)",
+                inputs = mapOf("size" to listOf(1)),
+            )
+        )
+        JvmCorpusAdapter(options).use { assertEquals(6, it.learningInputs().size) }
+        configure(
+            config.copy(
+                owner = "",
+                method = "copyOf(byte[], int)",
+                inputs = mapOf("typo" to listOf(1)),
+            )
+        )
+        assertFailsWith<IllegalArgumentException> { JvmCorpusAdapter(options) }
+    }
+
     @Test
     fun `derive observations and replay native values without exposing a JSON library`() {
         val directory = Files.createTempDirectory("jvm-observations")

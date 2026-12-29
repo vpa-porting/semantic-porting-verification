@@ -4,7 +4,10 @@ plugins {
     `maven-publish`
 }
 
-kotlin { jvmToolchain(17) }
+kotlin {
+    jvmToolchain(17)
+    compilerOptions.freeCompilerArgs.add("-Xjvm-default=all")
+}
 
 java { withSourcesJar() }
 

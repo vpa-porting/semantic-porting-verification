@@ -1,5 +1,6 @@
 package ru.vpa.porting.verification.jvm
 
+import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Random
@@ -21,8 +22,18 @@ data class JvmMigrationResult(
     val evidence: Map<String, String> = emptyMap(),
 )
 
+data class JvmFunction(
+    val owner: String,
+    val name: String,
+    val parameters: Map<String, String>,
+    val hasReceiver: Boolean = false,
+)
+
 fun interface JvmMigrationBackend {
     fun migrate(request: JvmMigrationRequest): JvmMigrationResult
+
+    fun describe(sourceSpecification: Path): List<JvmFunction> =
+        error("This backend requires explicit parameters or implementation of describe()")
 }
 
 /** Data-only configuration written by Gradle; no library-specific classes or generators. */
@@ -44,21 +55,28 @@ data class JvmCorpusConfiguration(
     val maxSize: Int = 40,
     val alphabet: String = "abcdefghijklmnopqrstuvwxyz0123456789\u0000\ud83d\ude00",
 ) {
-    fun parameterTypes(): List<Class<*>> =
-        parameters.values.map { name ->
-            when (name) {
-                "boolean" -> Boolean::class.javaPrimitiveType!!
-                "byte" -> Byte::class.javaPrimitiveType!!
-                "short" -> Short::class.javaPrimitiveType!!
-                "int" -> Int::class.javaPrimitiveType!!
-                "long" -> Long::class.javaPrimitiveType!!
-                "float" -> Float::class.javaPrimitiveType!!
-                "double" -> Double::class.javaPrimitiveType!!
-                "char" -> Char::class.javaPrimitiveType!!
-                "byte[]" -> ByteArray::class.java
-                else -> Class.forName(name)
-            }
-        }
+    fun parameterTypes(): List<Class<*>> = parameters.values.map(::resolveJvmType)
+
+    companion object {
+        fun resolveJvmType(name: String): Class<*> =
+            if (name.endsWith("[]"))
+                java.lang.reflect.Array.newInstance(resolveJvmType(name.removeSuffix("[]")), 0)
+                    .javaClass
+            else
+                when (name) {
+                    "boolean" -> Boolean::class.javaPrimitiveType!!
+                    "byte" -> Byte::class.javaPrimitiveType!!
+                    "short" -> Short::class.javaPrimitiveType!!
+                    "int" -> Int::class.javaPrimitiveType!!
+                    "long" -> Long::class.javaPrimitiveType!!
+                    "float" -> Float::class.javaPrimitiveType!!
+                    "double" -> Double::class.javaPrimitiveType!!
+                    "char" -> Char::class.javaPrimitiveType!!
+                    "String" -> String::class.java
+                    "Object" -> Any::class.java
+                    else -> Class.forName(name)
+                }
+    }
 
     fun learningInputs(): List<InputCase> {
         require(inputs.keys == parameters.keys) { "Input domains must match method parameters" }
@@ -108,15 +126,7 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
         corpus.bindings,
     ) {
 
-    constructor(
-        options: VerificationOptions
-    ) : this(
-        options,
-        DaikonTrace.readJson(
-            Files.readString(Path.of(requireNotNull(options.adapterConfiguration))),
-            JvmCorpusConfiguration::class.java,
-        ),
-    )
+    constructor(options: VerificationOptions) : this(options, resolveConfiguration(options))
 
     private val backend =
         Class.forName(corpus.backendClass).getConstructor().newInstance() as JvmMigrationBackend
@@ -130,9 +140,21 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
         val programs = Path.of(options.outputDirectory).resolve("programs")
         Files.createDirectories(programs)
         val output = Files.createTempDirectory(programs, "candidate-")
+        val source =
+            if (corpus.sourceDirectory.isBlank()) {
+                val project = output.resolve("source")
+                val file = project.resolve("src/main/java/${corpus.wrapperClass}.java")
+                Files.createDirectories(file.parent)
+                Files.writeString(file, generateProxy(corpus))
+                project
+            } else directory.resolve(corpus.sourceDirectory)
+        Files.writeString(
+            Path.of(options.outputDirectory).resolve("method.json"),
+            DaikonTrace.jsonText(corpus),
+        )
         val request =
             JvmMigrationRequest(
-                directory.resolve(corpus.sourceDirectory),
+                source,
                 output.resolve("generated"),
                 specification,
                 directory.resolve("specs").resolve(corpus.targetSpecification),
@@ -142,7 +164,8 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
         check(result.skippedCalls == 0 && result.migratedCalls > 0) {
             "Migration skipped calls or produced no migration: $result"
         }
-        check(corpus.expectedCalls == 0 || result.migratedCalls == corpus.expectedCalls) {
+        val expected = if (corpus.sourceDirectory.isBlank()) 1 else corpus.expectedCalls
+        check(expected == 0 || result.migratedCalls == expected) {
             "Unexpected migrated call count: $result"
         }
         return JvmCompiler.compileAndLoad(
@@ -158,5 +181,123 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
                     "skippedCalls" to result.skippedCalls.toString(),
                 ),
         )
+    }
+
+    companion object {
+        private fun resolveConfiguration(options: VerificationOptions): JvmCorpusConfiguration {
+            val configured =
+                DaikonTrace.readJson(
+                    Files.readString(Path.of(requireNotNull(options.adapterConfiguration))),
+                    JvmCorpusConfiguration::class.java,
+                )
+            if (configured.parameters.isNotEmpty())
+                return configured.copy(method = configured.method.substringBefore('('))
+            val backend =
+                Class.forName(configured.backendClass).getConstructor().newInstance()
+                    as JvmMigrationBackend
+            val name = configured.method.substringBefore('(')
+            val signature =
+                configured.method
+                    .takeIf { '(' in it }
+                    ?.substringAfter('(')
+                    ?.removeSuffix(")")
+                    ?.split(',')
+                    ?.filter { it.isNotBlank() }
+                    ?.map { JvmCorpusConfiguration.resolveJvmType(it.trim()) }
+            val functions =
+                backend.describe(Path.of(options.sourceSpecification)).filter {
+                    (configured.owner.isBlank() || it.owner == configured.owner) &&
+                        (name.isBlank() || it.name == name) &&
+                        (signature == null ||
+                            it.parameters.values.map(JvmCorpusConfiguration::resolveJvmType) ==
+                                signature)
+                }
+            require(functions.size == 1) {
+                "Choose one modeled overload for ${configured.owner}.${configured.method}: " +
+                    functions.joinToString {
+                        "${it.owner}.${it.name}(${it.parameters.values.joinToString()})"
+                    }
+            }
+            val function = functions.single()
+            require(!function.hasReceiver) {
+                "Automatic proxies currently support static methods only"
+            }
+            val parameters =
+                function.parameters.mapKeys { (name, type) ->
+                    if (JvmCorpusConfiguration.resolveJvmType(type).isArray) "$name[..]" else name
+                }
+            val original = Class.forName(function.owner)
+            val inputs = parameters.mapValues { (field, type) ->
+                configured.inputs[field]
+                    ?: configured.inputs[field.removeSuffix("[..]")]
+                    ?: defaultInputs(JvmCorpusConfiguration.resolveJvmType(type), original)
+            }
+            require(configured.inputs.keys.all { key -> key in inputs || "$key[..]" in inputs }) {
+                "Input override names do not match the selected specification method"
+            }
+            return configured.copy(
+                owner = function.owner,
+                method = function.name,
+                parameters = parameters,
+                inputs = inputs,
+            )
+        }
+
+        private fun defaultInputs(type: Class<*>, owner: Class<*>): List<Any?> =
+            when (type) {
+                String::class.java,
+                CharSequence::class.java ->
+                    listOf(null, "", "a", "abc", "abcdef", "A\u0000\ud83d\ude00")
+                Int::class.javaPrimitiveType -> (-8..8).toList() + 64
+                Boolean::class.javaPrimitiveType -> listOf(false, true)
+                ByteArray::class.java ->
+                    listOf(
+                        null,
+                        byteArrayOf(),
+                        byteArrayOf(0),
+                        byteArrayOf(1, 2, 3),
+                        ByteArray(16) { (it * 17).toByte() },
+                        byteArrayOf(-128, 127),
+                    ) +
+                        owner.fields
+                            .sortedBy { it.name }
+                            .filter {
+                                Modifier.isPublic(it.modifiers) &&
+                                    Modifier.isStatic(it.modifiers) &&
+                                    Modifier.isFinal(it.modifiers) &&
+                                    it.type == type &&
+                                    (it.get(null) as? ByteArray)?.isEmpty() == true
+                            }
+                            .map { mapOf("\$field" to "${it.declaringClass.name}.${it.name}") }
+                else ->
+                    error(
+                        "Automatic input generation is not supported for ${type.name}; configure an adapter"
+                    )
+            }
+
+        internal fun generateProxy(corpus: JvmCorpusConfiguration): String {
+            val method =
+                Class.forName(corpus.owner)
+                    .getMethod(corpus.method, *corpus.parameterTypes().toTypedArray())
+            require(Modifier.isStatic(method.modifiers) && method.returnType != Void.TYPE) {
+                "Automatic proxies require a public static method with an observable return value"
+            }
+            require(corpus.wrapperClass.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
+                "Use a simple proxy class name"
+            }
+            val declarations =
+                method.parameterTypes.mapIndexed { index, type ->
+                    "${type.canonicalName} arg$index"
+                }
+            val arguments = method.parameterTypes.indices.joinToString { "arg$it" }
+            return """
+                public class ${corpus.wrapperClass} {
+                    public static ${method.returnType.canonicalName} ${method.name}(${declarations.joinToString()}) throws Throwable {
+                        return ${method.declaringClass.canonicalName}.${method.name}($arguments);
+                    }
+                }
+            """
+                .trimIndent()
+        }
     }
 }

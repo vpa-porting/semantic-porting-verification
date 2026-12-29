@@ -26,7 +26,7 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
                 appendLine("- [${relative(file)}](${relative(file)})")
             }
             appendLine("# Specification verification\n")
-            for (name in listOf("session.json", "failure.json")) {
+            for (name in listOf("session.json", "method.json", "failure.json")) {
                 val file = directory.resolve(name)
                 if (Files.exists(file)) link(file)
             }

@@ -28,29 +28,36 @@ verification {
     corpus("left", "SpecCorpus/commons-lang-to-jdk") {
         sourceSpec.set("commons-lang-weak-left.lsl")
         targetSpec.set("jdk.lsl")
-        sourceDirectory.set("source-left")
         library.set("org.apache.commons:commons-lang3:3.19.0")
-        owner.set("org.apache.commons.lang3.StringUtils")
-        method.set("left")
-        parameter("str", "java.lang.String", listOf(null, "", "abc"))
-        parameter("len", "int", listOf(-2, -1, 0, 1, 4))
-        bindings.put("str_length", "action LENGTH(str)")
     }
 }
 ```
 
-The only project integration is a `JvmMigrationBackend` in `src/verification/kotlin` (or Java in `src/verification/java`). It receives source/generated directories, both specification paths and resolved library jars; it calls the actual migrator and returns migrated/skipped counts and evidence. The framework compiles and executes both programs itself. A real backend is in [java-migration-tool PR 4](https://github.com/vpa-porting/java-migration-tool/pull/4).
+The framework obtains method metadata from the source specification through the backend's `describe(Path)` method. The Java consumer reuses its existing LibSL parser and `toJavaType` mapper. It validates the native method in the real library JAR, creates a one-call Java proxy, migrates it, compiles both versions, and compares their results. There is no hand-written Api.java or required parameter list for this path.
 
-Array parameters use their plain names, for example `parameter("data", "byte[]", listOf(byteArrayOf(1, 2)))`; Daikon array notation is added internally.
+If the source specification contains one function, selection is automatic. Otherwise select the modeled function:
 
-Input domains form a bounded Cartesian product. New inputs are generated independently with a recorded seed. The built-in random generator supports strings, byte arrays, booleans and integers in -64..64. `maxSize` and `alphabet` configure arrays/strings. Other domains implement the existing adapter contract instead of falling back to guessed conversions. `staticField("package.Type.FIELD")` includes a shared library instance in a domain and preserves its reference during replay. Mutable shared state requires a custom reset/isolation policy.
+```kotlin
+function("subarray")
+function("encodeToByte(byte[], boolean)")  // choose an overload
+```
 
-The library derives observations, null/length features, result/exception fields and array alias checks from the configured parameters. Bindings for library semantic actions stay explicit. Values are ordinary Kotlin/Java values; Gson is a private file codec. No library-specific generators or migration rules are embedded in the framework.
+A fully qualified owner is accepted when several modeled classes have the same method name. Ambiguous selection fails with the modeled signatures; no overload is guessed.
+
+The project supplies a `JvmMigrationBackend` in `src/verification/kotlin` (or Java in `src/verification/java`). `describe` returns the source model's owner, function name and ordered parameter names/types. `migrate` calls the actual migrator and returns migrated/skipped counts and evidence. The default interface implementation still supports explicit manual configuration. A real backend is in [java-migration-tool PR 4](https://github.com/vpa-porting/java-migration-tool/pull/4).
+
+Generated proxies contain one source-library call, so the framework requires exactly one migrated call and zero skips. Their original and generated sources are retained under `<report>/programs/`; `method.json` records the resolved signature and input domains and is linked from the report.
+
+Automatic domains currently support strings/CharSequence, byte arrays, booleans and integers. They cover null/empty values, UTF-16 examples, bounded integer boundaries and varied byte contents. Empty public static final byte-array fields are included as shared-reference inputs. The generator uses types rather than inferring domain semantics or proving specification preconditions. Complex objects, instance receivers and void/state-only operations require a custom adapter; unsupported cases fail explicitly.
+
+Domains form a bounded Cartesian product. New inputs are generated independently with a recorded seed. The built-in random generator uses integers in -64..64; `maxSize` and `alphabet` configure arrays/strings. Override a discovered domain with `inputs.put("len", listOf(-100, -1, 0, 1, 100))` when needed. For manually authored callers, set `sourceDirectory` and provide the complete `parameter(...)` list. Array notation is added internally. `staticField("package.Type.FIELD")` preserves a shared reference through replay. Mutable shared state requires a custom reset/isolation policy.
+
+The library derives observations, null/length features, result/exception fields and array alias checks from the signature. Bindings for library semantic actions stay explicit if a repair needs derived features. Values are ordinary Kotlin/Java values; Gson is a private file codec. No library-specific generators or migration rules are embedded in the framework.
 
 ## Execute independently
 
 ```sh
-./gradlew verifyLeft -PdaikonJar=/path/to/daikon.jar
+./gradlew --refresh-dependencies verifyLeft -PdaikonJar=/path/to/daikon.jar
 ./gradlew verifySpecifications                         # all configured corpora
 ./gradlew verifyLeft -Pverification.repair=false        # observe and infer only
 ./gradlew verifyLeft -Pverification.replay=/path/to/validation
@@ -67,7 +74,7 @@ For another language/platform, implement `VerificationAdapter` / `VerificationPr
 2. `VerificationSession.kt`: execution, replay, candidate selection and independent validation.
 3. `PredicateChecks.kt` / `SpecificationRepair.kt`: conditions and placement before semantic actions.
 4. `DaikonTrace.kt` / `DaikonPredicates.java` / `VerificationReport.kt`: native input/output and reports.
-5. `JvmCorpusAdapter.kt`: corpus data and migration boundary; `JvmCompiler.kt`: compilation/resource ownership; `JvmVerificationAdapter.kt` / `JvmCoverage.kt`: execution/observations.
+5. `JvmCorpusAdapter.kt`: method discovery, proxy generation and migration boundary; `JvmCompiler.kt`: compilation/resource ownership; `JvmVerificationAdapter.kt` / `JvmCoverage.kt`: execution/observations.
 6. `VerificationPlugin.kt`: Gradle wiring only.
 
 `report.md` links all differing inputs and both outcomes, coverage, exact Daikon inputs/commands, native predicates and full original/candidate/validated .lsl files. No patch is generated. Reports are finalized on failure as well.

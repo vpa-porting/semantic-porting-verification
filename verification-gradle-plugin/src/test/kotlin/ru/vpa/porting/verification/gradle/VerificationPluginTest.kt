@@ -28,12 +28,6 @@ class VerificationPluginTest {
         """
                     .trimIndent()
             )
-        val sources = directory.resolve("corpus/source-demo/src/main/java").also { it.mkdirs() }
-        sources
-            .resolve("Api.java")
-            .writeText(
-                "public class Api { public static byte[] copyOf(byte[] data, int size) { return java.util.Arrays.copyOf(data, size); } }"
-            )
         directory.resolve("corpus/specs").mkdirs()
         directory.resolve("corpus/specs/source.lsl").writeText("fixture")
         directory.resolve("src/test/java").mkdirs()
@@ -47,8 +41,16 @@ class VerificationPluginTest {
                 """
                 import java.nio.file.Files;
                 import java.util.Map;
+                import java.util.List;
+                import java.util.LinkedHashMap;
                 import ru.vpa.porting.verification.jvm.*;
                 public class ExampleBackend implements JvmMigrationBackend {
+                    public List<JvmFunction> describe(java.nio.file.Path specification) {
+                        var parameters = new LinkedHashMap<String, String>();
+                        parameters.put("data", "byte[]");
+                        parameters.put("size", "int");
+                        return List.of(new JvmFunction("java.util.Arrays", "copyOf", parameters, false));
+                    }
                     public JvmMigrationResult migrate(JvmMigrationRequest request) {
                         try {
                             var output = request.getGeneratedDirectory().resolve("src/main/java");
@@ -78,10 +80,6 @@ class VerificationPluginTest {
                     sourceSpec.set("source.lsl")
                     targetSpec.set("target.lsl")
                     library.set("org.jetbrains.kotlin:kotlin-stdlib:2.1.10")
-                    owner.set("java.util.Arrays")
-                    method.set("copyOf")
-                    parameter("data", "byte[]", listOf(null, byteArrayOf(1, 2)))
-                    parameter("size", "int", listOf(0, 1, 2))
                     mode.set("differential")
                 }
             }
@@ -108,5 +106,11 @@ class VerificationPluginTest {
                 it.name == "report.md"
             }
         assertTrue(report.resolveSibling("differential/differences.jsonl").readText().isEmpty())
+        val proxy =
+            report.parentFile.resolve("programs").walkTopDown().first {
+                it.name == "Api.java" && it.path.contains("/source/")
+            }
+        assertTrue(proxy.readText().contains("java.util.Arrays.copyOf(arg0, arg1)"))
+        assertTrue(report.resolveSibling("method.json").readText().contains("data[..]"))
     }
 }

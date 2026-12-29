@@ -43,7 +43,11 @@ abstract class VerificationCheck @Inject constructor(private val checkName: Stri
     abstract val repair: Property<Boolean>
 
     init {
-        sourceDirectory.convention("source-demo")
+        sourceDirectory.convention("")
+        parameters.convention(emptyMap())
+        inputs.convention(emptyMap())
+        owner.convention("")
+        method.convention("")
         bindings.convention(emptyMap())
         expectedCalls.convention(0)
         maxSize.convention(40)
@@ -60,6 +64,12 @@ abstract class VerificationCheck @Inject constructor(private val checkName: Stri
         val field = if (type.endsWith("[]") && !name.endsWith("[..]")) "$name[..]" else name
         parameters.put(field, type)
         inputs.put(field, values)
+    }
+
+    fun function(signature: String) {
+        val qualifiedName = signature.substringBefore('(')
+        owner.set(qualifiedName.substringBeforeLast('.', ""))
+        method.set(qualifiedName.substringAfterLast('.') + signature.removePrefix(qualifiedName))
     }
 }
 
