@@ -1,0 +1,109 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "ru.vpa.porting",
+    "module": "verification-gradle-plugin",
+    "version": "0.1.0-SNAPSHOT",
+    "attributes": {
+      "org.gradle.status": "integration"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.13"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.1.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "verification-gradle-plugin-0.1.0-SNAPSHOT.jar",
+          "url": "verification-gradle-plugin-0.1.0-SNAPSHOT.jar",
+          "size": 13250,
+          "sha512": "310debf48a16ad88d9007d0956f186cb2248f061f14c413441ca089874a91e3900cd2e6e15325a1a8a80dbf167f8a804fdb87e98af2a36a124733089d6f133fb",
+          "sha256": "258ca93b442adf2b62a08abefaaf250189ce4fe2db56ba7557dd648aaa210cf3",
+          "sha1": "c91c9c316b02e0e17b945e00595a3d650ad9c102",
+          "md5": "f03a9ad800cde0faac1381a1eee48077"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "ru.vpa.porting",
+          "module": "verification-core",
+          "version": {
+            "requires": "0.1.0-SNAPSHOT"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.1.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "verification-gradle-plugin-0.1.0-SNAPSHOT.jar",
+          "url": "verification-gradle-plugin-0.1.0-SNAPSHOT.jar",
+          "size": 13250,
+          "sha512": "310debf48a16ad88d9007d0956f186cb2248f061f14c413441ca089874a91e3900cd2e6e15325a1a8a80dbf167f8a804fdb87e98af2a36a124733089d6f133fb",
+          "sha256": "258ca93b442adf2b62a08abefaaf250189ce4fe2db56ba7557dd648aaa210cf3",
+          "sha1": "c91c9c316b02e0e17b945e00595a3d650ad9c102",
+          "md5": "f03a9ad800cde0faac1381a1eee48077"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "verification-gradle-plugin-0.1.0-SNAPSHOT-sources.jar",
+          "url": "verification-gradle-plugin-0.1.0-SNAPSHOT-sources.jar",
+          "size": 3272,
+          "sha512": "2492bd26e7013c79ba29af91b72b2ecbb4b138f4ed67265120099e3ddad1be03f80379cb71b87c9d8107c5d25c7df0f816d0a49efdc2bd01ab014dba4a75ac17",
+          "sha256": "270a8342963f5049a1577f9dd71b63775494d2360fb10aaf25bc52f9ee9a66aa",
+          "sha1": "165f912d57ff3dac8effd9f8cc6783d6416bcb82",
+          "md5": "1dcbd6ca5d78e41aab2887872b5bf97f"
+        }
+      ]
+    }
+  ]
+}
