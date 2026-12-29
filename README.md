@@ -20,7 +20,7 @@ Keep gradlePluginPortal(), mavenCentral() and maven("https://jitpack.io") there 
 In build.gradle.kts:
 
 ```kotlin
-plugins { id("ru.vpa.porting.verification") version "0.2.0-SNAPSHOT" }
+plugins { id("ru.vpa.porting.verification") version "0.3.0-SNAPSHOT" }
 
 verification {
     backendClass.set("example.JavaMigrationBackend")
