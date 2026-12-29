@@ -31,7 +31,9 @@ class VerificationPluginTest {
         val sources = directory.resolve("corpus/source-demo/src/main/java").also { it.mkdirs() }
         sources
             .resolve("Api.java")
-            .writeText("public class Api { public static int abs(int x) { return Math.abs(x); } }")
+            .writeText(
+                "public class Api { public static byte[] copyOf(byte[] data, int size) { return java.util.Arrays.copyOf(data, size); } }"
+            )
         directory.resolve("corpus/specs").mkdirs()
         directory.resolve("corpus/specs/source.lsl").writeText("fixture")
         directory.resolve("src/test/java").mkdirs()
@@ -76,9 +78,10 @@ class VerificationPluginTest {
                     sourceSpec.set("source.lsl")
                     targetSpec.set("target.lsl")
                     library.set("org.jetbrains.kotlin:kotlin-stdlib:2.1.10")
-                    owner.set("java.lang.Math")
-                    method.set("abs")
-                    parameter("x", "int", listOf(-1, 0, 1))
+                    owner.set("java.util.Arrays")
+                    method.set("copyOf")
+                    parameter("data", "byte[]", listOf(null, byteArrayOf(1, 2)))
+                    parameter("size", "int", listOf(0, 1, 2))
                     mode.set("differential")
                 }
             }

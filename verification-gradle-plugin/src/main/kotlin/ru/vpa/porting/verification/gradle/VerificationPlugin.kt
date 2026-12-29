@@ -57,8 +57,9 @@ abstract class VerificationCheck @Inject constructor(private val checkName: Stri
     fun staticField(name: String): Map<String, String> = mapOf("\$field" to name)
 
     fun parameter(name: String, type: String, values: List<Any?>) {
-        parameters.put(name, type)
-        inputs.put(name, values)
+        val field = if (type.endsWith("[]") && !name.endsWith("[..]")) "$name[..]" else name
+        parameters.put(field, type)
+        inputs.put(field, values)
     }
 }
 

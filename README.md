@@ -41,6 +41,8 @@ verification {
 
 The only project integration is a `JvmMigrationBackend` in `src/verification/kotlin` (or Java in `src/verification/java`). It receives source/generated directories, both specification paths and resolved library jars; it calls the actual migrator and returns migrated/skipped counts and evidence. The framework compiles and executes both programs itself. A real backend is in [java-migration-tool PR 4](https://github.com/vpa-porting/java-migration-tool/pull/4).
 
+Array parameters use their plain names, for example `parameter("data", "byte[]", listOf(byteArrayOf(1, 2)))`; Daikon array notation is added internally.
+
 Input domains form a bounded Cartesian product. New inputs are generated independently with a recorded seed. The built-in random generator supports strings, byte arrays, booleans and integers in -64..64. `maxSize` and `alphabet` configure arrays/strings. Other domains implement the existing adapter contract instead of falling back to guessed conversions. `staticField("package.Type.FIELD")` includes a shared library instance in a domain and preserves its reference during replay. Mutable shared state requires a custom reset/isolation policy.
 
 The library derives observations, null/length features, result/exception fields and array alias checks from the configured parameters. Bindings for library semantic actions stay explicit. Values are ordinary Kotlin/Java values; Gson is a private file codec. No library-specific generators or migration rules are embedded in the framework.
