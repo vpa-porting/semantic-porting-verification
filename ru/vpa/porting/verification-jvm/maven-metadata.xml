@@ -3,7 +3,7 @@
   <groupId>ru.vpa.porting</groupId>
   <artifactId>verification-jvm</artifactId>
   <versioning>
-    <latest>0.7.0-SNAPSHOT</latest>
+    <latest>0.8.0-SNAPSHOT</latest>
     <versions>
       <version>0.1.0-SNAPSHOT</version>
       <version>0.1.1-SNAPSHOT</version>
@@ -14,7 +14,8 @@
       <version>0.5.1-SNAPSHOT</version>
       <version>0.6.0-SNAPSHOT</version>
       <version>0.7.0-SNAPSHOT</version>
+      <version>0.8.0-SNAPSHOT</version>
     </versions>
-    <lastUpdated>20261230085226</lastUpdated>
+    <lastUpdated>20261230100404</lastUpdated>
   </versioning>
 </metadata>
