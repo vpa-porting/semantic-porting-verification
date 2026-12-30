@@ -2,7 +2,6 @@ package ru.vpa.porting.verification.jvm
 
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -10,7 +9,6 @@ import org.junit.jupiter.api.Test
 import ru.vpa.porting.verification.DaikonTrace
 import ru.vpa.porting.verification.VerificationOptions
 import ru.vpa.porting.verification.inputKey
-import ru.vpa.porting.verification.uniqueInputs
 
 class CoverageTarget {
     fun choose(value: Int): Int = if (value < 0) -1 else 1
@@ -21,9 +19,9 @@ class OriginalArrayApi {
         @JvmField val EMPTY = byteArrayOf()
 
         @JvmStatic
-        fun transform(data: ByteArray?, n: Int): ByteArray? {
+        fun transform(data: ByteArray?, n: Int, offset: Int): ByteArray? {
             require(n >= 0)
-            if (data != null && data.isNotEmpty()) data[0] = (data[0] + n).toByte()
+            if (data != null && data.isNotEmpty()) data[0] = (data[0] + n + offset).toByte()
             return data
         }
     }
@@ -31,7 +29,9 @@ class OriginalArrayApi {
 
 class GeneratedArrayApi {
     companion object {
-        @JvmStatic fun transform(data: ByteArray?, n: Int) = OriginalArrayApi.transform(data, n)
+        @JvmStatic
+        fun transform(data: ByteArray?, n: Int, offset: Int) =
+            OriginalArrayApi.transform(data = data, n = n, offset = offset)
     }
 }
 
@@ -69,7 +69,6 @@ class JvmCoverageTest {
                 "java.util.Arrays",
                 "copyOf",
                 emptyMap(),
-                emptyMap(),
                 emptyList(),
                 emptyList(),
             )
@@ -82,95 +81,19 @@ class JvmCoverageTest {
                 root.resolve("output").toString(),
                 adapterConfiguration = file.toString(),
                 coverage = false,
+                framework = "jazzer",
             )
         configure(config)
-        assertFailsWith<IllegalArgumentException> { JvmCorpusAdapter(options) }
+        assertFailsWith<IllegalArgumentException> {
+            JvmCorpusAdapter(options = options).use {
+                it.loadSpecifications(specification = specification)
+            }
+        }
         configure(config.copy(owner = "", method = "copyOf(byte[], int)"))
         JvmCorpusAdapter(options).use { adapter ->
-            assertEquals(108, adapter.learningInputs().size)
+            adapter.loadSpecifications(specification = specification)
             assertEquals("data", adapter.subject.bindings["data[..]"])
         }
-        configure(
-            config.copy(
-                owner = "",
-                method = "copyOf(byte[], int)",
-                inputs = mapOf("size" to listOf(1)),
-            )
-        )
-        JvmCorpusAdapter(options).use { assertEquals(6, it.learningInputs().size) }
-        configure(
-            config.copy(
-                owner = "",
-                method = "copyOf(byte[], int)",
-                inputs = mapOf("typo" to listOf(1)),
-            )
-        )
-        assertFailsWith<IllegalArgumentException> { JvmCorpusAdapter(options) }
-    }
-
-    @Test
-    fun `generate two disjoint integer validation datasets`() {
-        val config =
-            JvmCorpusConfiguration(
-                "fixture",
-                "",
-                "",
-                "",
-                "",
-                "java.lang.Math",
-                "abs",
-                mapOf("value" to "int"),
-                mapOf("value" to ((-8..8).toList() + 64)),
-                emptyList(),
-                emptyList(),
-            )
-        val learning = config.learningInputs()
-        val validation = uniqueInputs(learning, 42, 200, config::randomInput)
-        val holdout = uniqueInputs(learning + validation, 43, 200, config::randomInput)
-        assertEquals(200, validation.size)
-        assertEquals(200, holdout.size)
-        assertTrue(validation.toSet().intersect(holdout.toSet()).isEmpty())
-    }
-
-    @Test
-    fun `generate varied reproducible inputs without corpus tuning`() {
-        val config =
-            JvmCorpusConfiguration(
-                "fixture",
-                "",
-                "",
-                "",
-                "",
-                "",
-                "",
-                linkedMapOf("text" to "java.lang.String", "data[..]" to "byte[]"),
-                mapOf("text" to listOf(null, "", "ab", "😀"), "data[..]" to listOf(null)),
-                emptyList(),
-                emptyList(),
-            )
-        fun generate(): List<Map<String, Any?>> {
-            val random = Random(1927)
-            return List(512) { config.randomInput(random) }
-        }
-        val inputs = generate()
-        assertEquals(inputs.map(::inputKey), generate().map(::inputKey))
-        assertTrue(inputs.any { it["text"] == null })
-        val strings = inputs.mapNotNull { it["text"] as? String }
-        assertTrue(strings.any { it.isEmpty() })
-        assertTrue(strings.any { it.isNotEmpty() && it.all { c -> c in "ab" } })
-        assertTrue(strings.any { it.codePoints().anyMatch { c -> c > 127 } })
-        assertTrue(
-            strings.all {
-                it.codePointCount(0, it.length) <= 2048 &&
-                    it.codePoints().noneMatch { c -> c in 0xD800..0xDFFF }
-            }
-        )
-        assertTrue(inputs.any { it["data[..]"] == null })
-        val arrays = inputs.mapNotNull { it["data[..]"] as? ByteArray }
-        assertTrue(arrays.any { it.isEmpty() })
-        assertTrue(arrays.any { it.size in 1..16 })
-        assertTrue(arrays.any { it.size >= 1024 })
-        assertTrue(arrays.all { it.size <= 2048 })
     }
 
     @Test
@@ -181,30 +104,34 @@ class JvmCoverageTest {
         val reference = OriginalArrayApi::class.java.name + ".EMPTY"
         val inputs =
             listOf(
-                mapOf("data[..]" to byteArrayOf(1), "n" to 2),
-                mapOf("data[..]" to null, "n" to -1),
-                mapOf("data[..]" to mapOf("\$field" to reference), "n" to 0),
+                mapOf("data[..]" to byteArrayOf(1), "n" to 2, "offset" to 0),
+                mapOf("data[..]" to null, "n" to -1, "offset" to 0),
+                mapOf("data[..]" to mapOf("\$field" to reference), "n" to 0, "offset" to 0),
             )
         val options =
             VerificationOptions(
                 specification.toString(),
                 directory.resolve("out").toString(),
                 coverage = false,
+                framework = "jazzer",
             )
         val adapter =
             object :
                 JvmVerificationAdapter(
-                    options,
-                    "jvm.fixture",
-                    JvmCall(
-                        OriginalArrayApi::class.java.name,
-                        "transform",
-                        listOf("data[..]", "n"),
-                        listOf(ByteArray::class.java, Int::class.javaPrimitiveType!!),
-                        ByteArray::class.java,
-                    ),
-                    inputs,
-                    { inputs[0] },
+                    options = options,
+                    id = "jvm.fixture",
+                    call =
+                        JvmCall(
+                            OriginalArrayApi::class.java.name,
+                            "transform",
+                            listOf("data[..]", "n", "offset"),
+                            listOf(
+                                ByteArray::class.java,
+                                Int::class.javaPrimitiveType!!,
+                                Int::class.javaPrimitiveType!!,
+                            ),
+                            ByteArray::class.java,
+                        ),
                 ) {
                 override fun migrate(specification: Path) =
                     JvmMethods(OriginalArrayApi::class.java, GeneratedArrayApi::class.java)
@@ -226,6 +153,51 @@ class JvmCoverageTest {
                 assertEquals(
                     rows,
                     program.observe(adapter.replayInputs(DaikonTrace.read(directory)), directory),
+                )
+                val fuzzed =
+                    program.test(
+                        previous = emptyList(),
+                        seed = 1927,
+                        runs = 500,
+                        directory = directory.resolve("fuzzed"),
+                    )
+                assertTrue(fuzzed.isNotEmpty())
+                assertTrue(fuzzed.all { it.matches })
+                assertTrue(fuzzed.any { it.values["data_is_null"] == false })
+                assertTrue(fuzzed.any { it.values["data_reference"] == reference })
+                assertTrue(fuzzed.any { it.values["source_exception"] == "" })
+                assertTrue(
+                    fuzzed.any {
+                        it.values["source_exception"] == "java.lang.IllegalArgumentException"
+                    }
+                )
+                val generated = adapter.replayInputs(rows = fuzzed)
+                assertEquals(
+                    expected = fuzzed,
+                    actual =
+                        program.observe(
+                            inputs = generated,
+                            directory = directory.resolve("replayed"),
+                        ),
+                )
+                val fresh =
+                    program.test(
+                        previous = generated,
+                        seed = 1928,
+                        runs = 500,
+                        directory = directory.resolve("fresh"),
+                    )
+                val used = generated.map(::inputKey).toSet()
+                assertTrue(fresh.isNotEmpty())
+                assertTrue(adapter.replayInputs(rows = fresh).none { inputKey(input = it) in used })
+                val log = Files.readString(directory.resolve("fuzzed/jazzer.log"))
+                assertTrue(
+                    Regex("cov: (\\d+)").findAll(log).maxOf { it.groupValues[1].toInt() } > 1,
+                    log,
+                )
+                assertTrue(
+                    Files.readString(directory.resolve("fuzzed/jazzer-coverage.txt"))
+                        .contains("JvmCoverageTest.kt")
                 )
             }
         }

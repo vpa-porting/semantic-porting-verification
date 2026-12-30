@@ -3,11 +3,13 @@ package ru.vpa.porting.verification.jvm
 import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Random
 import javax.lang.model.SourceVersion
 import ru.vpa.porting.verification.DaikonTrace
 import ru.vpa.porting.verification.InputCase
+import ru.vpa.porting.verification.Observation
+import ru.vpa.porting.verification.VerificationAdapter
 import ru.vpa.porting.verification.VerificationOptions
+import ru.vpa.porting.verification.VerificationProgram
 
 data class JvmMigrationRequest(
     val sourceDirectory: Path,
@@ -33,6 +35,11 @@ data class JvmFunction(
 fun interface JvmMigrationBackend {
     fun migrate(request: JvmMigrationRequest): JvmMigrationResult
 
+    fun loadSpecifications(
+        sourceSpecification: Path,
+        targetSpecification: Path,
+    ): List<JvmFunction> = describe(sourceSpecification = sourceSpecification)
+
     fun describe(sourceSpecification: Path): List<JvmFunction> =
         error("This backend requires explicit parameters or implementation of describe()")
 }
@@ -47,7 +54,6 @@ data class JvmCorpusConfiguration(
     val owner: String,
     val method: String,
     val parameters: Map<String, String>,
-    val inputs: Map<String, List<Any?>>,
     val libraries: List<String>,
     val classpath: List<String>,
     val bindings: Map<String, String> = emptyMap(),
@@ -76,85 +82,67 @@ data class JvmCorpusConfiguration(
                     else -> Class.forName(name)
                 }
     }
-
-    fun learningInputs(): List<InputCase> {
-        require(inputs.keys == parameters.keys) { "Input domains must match method parameters" }
-        return inputs.entries.fold(listOf(emptyMap())) { rows: List<InputCase>, (name, values) ->
-            require(values.isNotEmpty() && rows.size.toLong() * values.size <= 10_000) {
-                "Input product must contain 1..10000 cases"
-            }
-            rows.flatMap { row -> values.map { row + (name to it) } }
-        }
-    }
-
-    fun randomInput(random: Random): InputCase =
-        parameters.keys.zip(parameterTypes()).associate { (name, type) ->
-            val value: Any? =
-                when {
-                    !type.isPrimitive && random.nextInt(5) == 0 -> null
-                    type == ByteArray::class.java ->
-                        ByteArray(randomSize(random)).also(random::nextBytes)
-                    type == String::class.java || type == CharSequence::class.java ->
-                        randomString(name, random)
-                    type == Boolean::class.javaPrimitiveType -> random.nextBoolean()
-                    type == Int::class.javaPrimitiveType -> random.nextInt(2049) - 1024
-                    else -> error("Configure an adapter for random ${type.name} inputs")
-                }
-            name to value
-        }
-
-    private fun randomSize(random: Random): Int =
-        when (random.nextInt(3)) {
-            0 -> random.nextInt(17)
-            1 -> 1 shl random.nextInt(12)
-            else -> random.nextInt(2049)
-        }
-
-    private fun randomString(name: String, random: Random): String {
-        val examples = inputs[name].orEmpty().filterIsInstance<String>().filter { it.isNotEmpty() }
-        val example = examples.takeIf { it.isNotEmpty() }?.let { it[random.nextInt(it.size)] }
-        val points = example?.codePoints()?.toArray()
-        val profile = random.nextInt(3)
-        return buildString {
-            repeat(randomSize(random)) {
-                val point =
-                    when {
-                        profile == 0 && points != null -> points[random.nextInt(points.size)]
-                        profile == 2 ->
-                            random.nextInt(0x110000 - 0x800).let {
-                                if (it >= 0xD800) it + 0x800 else it
-                            }
-                        else -> random.nextInt(128)
-                    }
-                appendCodePoint(point)
-            }
-        }
-    }
 }
 
 /** The default JVM adapter is configured entirely through the verification Gradle block. */
-class JvmCorpusAdapter
-private constructor(options: VerificationOptions, private val corpus: JvmCorpusConfiguration) :
-    JvmVerificationAdapter(
-        options,
-        corpus.id,
-        JvmCall(
-            corpus.owner,
-            corpus.method,
-            corpus.parameters.keys.toList(),
-            corpus.parameterTypes(),
-        ),
-        corpus.learningInputs(),
-        corpus::randomInput,
-        corpus.bindings,
-    ) {
-
-    constructor(options: VerificationOptions) : this(options, resolveConfiguration(options))
-
+class JvmCorpusAdapter(private val options: VerificationOptions) : VerificationAdapter {
+    private val configured =
+        DaikonTrace.readJson(
+            text = Files.readString(Path.of(requireNotNull(options.adapterConfiguration))),
+            type = JvmCorpusConfiguration::class.java,
+        )
     private val backend =
-        Class.forName(corpus.backendClass).getConstructor().newInstance() as JvmMigrationBackend
+        Class.forName(configured.backendClass).getConstructor().newInstance() as JvmMigrationBackend
+    private lateinit var corpus: JvmCorpusConfiguration
+    private lateinit var delegate: JvmVerificationAdapter
 
-    override fun migrate(specification: Path): JvmMethods {
+    override val subject
+        get() = delegate.subject
+
+    override fun loadSpecifications(specification: Path) {
+        require(options.framework == "jazzer") {
+            "The JVM corpus adapter supports framework= jazzer; got ${options.framework}"
+        }
+        val functions =
+            backend.loadSpecifications(
+                sourceSpecification = specification,
+                targetSpecification =
+                    Path.of(configured.directory)
+                        .resolve("specs")
+                        .resolve(configured.targetSpecification),
+            )
+        corpus = resolveConfiguration(configured = configured, modeled = functions)
+        delegate =
+            object :
+                JvmVerificationAdapter(
+                    options = options,
+                    id = corpus.id,
+                    call =
+                        JvmCall(
+                            owner = corpus.owner,
+                            method = corpus.method,
+                            argumentFields = corpus.parameters.keys.toList(),
+                            parameterTypes = corpus.parameterTypes(),
+                        ),
+                    bindings = corpus.bindings,
+                ) {
+                override fun migrate(specification: Path) =
+                    migrateCorpus(specification = specification, sourceParent = sourceClassLoader)
+            }
+    }
+
+    override fun prepare(specification: Path): VerificationProgram =
+        delegate.prepare(specification = specification)
+
+    override fun replayInputs(rows: List<Observation>): List<InputCase> =
+        delegate.replayInputs(rows = rows)
+
+    override fun close() {
+        if (::delegate.isInitialized) delegate.close()
+    }
+
+    private fun migrateCorpus(specification: Path, sourceParent: ClassLoader): JvmMethods {
+
         val directory = Path.of(corpus.directory)
         val programs = Path.of(options.outputDirectory).resolve("programs")
         Files.createDirectories(programs)
@@ -164,7 +152,7 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
                 val project = output.resolve("source")
                 val file = project.resolve("src/main/java/${corpus.wrapperClass}.java")
                 Files.createDirectories(file.parent)
-                Files.writeString(file, generateProxy(corpus))
+                Files.writeString(file, generateProxy(corpus = corpus))
                 project
             } else directory.resolve(corpus.sourceDirectory)
         Files.writeString(
@@ -173,13 +161,14 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
         )
         val request =
             JvmMigrationRequest(
-                source,
-                output.resolve("generated"),
-                specification,
-                directory.resolve("specs").resolve(corpus.targetSpecification),
-                corpus.libraries.map(Path::of),
+                sourceDirectory = source,
+                generatedDirectory = output.resolve("generated"),
+                sourceSpecification = specification,
+                targetSpecification =
+                    directory.resolve("specs").resolve(corpus.targetSpecification),
+                libraries = corpus.libraries.map(Path::of),
             )
-        val result = backend.migrate(request)
+        val result = backend.migrate(request = request)
         check(result.skippedCalls == 0 && result.migratedCalls > 0) {
             "Migration skipped calls or produced no migration: $result"
         }
@@ -188,32 +177,28 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
             "Unexpected migrated call count: $result"
         }
         return JvmCompiler.compileAndLoad(
-            request.sourceDirectory,
-            request.generatedDirectory,
-            output,
-            corpus.classpath.map(Path::of),
-            corpus.wrapperClass,
-            sourceClassLoader,
-            result.evidence +
-                mapOf(
-                    "migratedCalls" to result.migratedCalls.toString(),
-                    "skippedCalls" to result.skippedCalls.toString(),
-                ),
+            sourceDirectory = request.sourceDirectory,
+            generatedDirectory = request.generatedDirectory,
+            outputDirectory = output,
+            classpath = corpus.classpath.map(Path::of),
+            wrapperClass = corpus.wrapperClass,
+            sourceParent = sourceParent,
+            evidence =
+                result.evidence +
+                    mapOf(
+                        "migratedCalls" to result.migratedCalls.toString(),
+                        "skippedCalls" to result.skippedCalls.toString(),
+                    ),
         )
     }
 
     companion object {
-        private fun resolveConfiguration(options: VerificationOptions): JvmCorpusConfiguration {
-            val configured =
-                DaikonTrace.readJson(
-                    Files.readString(Path.of(requireNotNull(options.adapterConfiguration))),
-                    JvmCorpusConfiguration::class.java,
-                )
+        private fun resolveConfiguration(
+            configured: JvmCorpusConfiguration,
+            modeled: List<JvmFunction>,
+        ): JvmCorpusConfiguration {
             if (configured.parameters.isNotEmpty())
                 return configured.copy(method = configured.method.substringBefore('('))
-            val backend =
-                Class.forName(configured.backendClass).getConstructor().newInstance()
-                    as JvmMigrationBackend
             val name = configured.method.substringBefore('(')
             val signature =
                 configured.method
@@ -223,14 +208,13 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
                     ?.split(',')
                     ?.filter { it.isNotBlank() }
                     ?.map { JvmCorpusConfiguration.resolveJvmType(it.trim()) }
-            val functions =
-                backend.describe(Path.of(options.sourceSpecification)).filter {
-                    (configured.owner.isBlank() || it.owner == configured.owner) &&
-                        (name.isBlank() || it.name == name) &&
-                        (signature == null ||
-                            it.parameters.values.map(JvmCorpusConfiguration::resolveJvmType) ==
-                                signature)
-                }
+            val functions = modeled.filter {
+                (configured.owner.isBlank() || it.owner == configured.owner) &&
+                    (name.isBlank() || it.name == name) &&
+                    (signature == null ||
+                        it.parameters.values.map(JvmCorpusConfiguration::resolveJvmType) ==
+                            signature)
+            }
             require(functions.size == 1) {
                 "Choose one modeled overload for ${configured.owner}.${configured.method}: " +
                     functions.joinToString {
@@ -245,54 +229,12 @@ private constructor(options: VerificationOptions, private val corpus: JvmCorpusC
                 function.parameters.mapKeys { (name, type) ->
                     if (JvmCorpusConfiguration.resolveJvmType(type).isArray) "$name[..]" else name
                 }
-            val original = Class.forName(function.owner)
-            val inputs = parameters.mapValues { (field, type) ->
-                configured.inputs[field]
-                    ?: configured.inputs[field.removeSuffix("[..]")]
-                    ?: defaultInputs(JvmCorpusConfiguration.resolveJvmType(type), original)
-            }
-            require(configured.inputs.keys.all { key -> key in inputs || "$key[..]" in inputs }) {
-                "Input override names do not match the selected specification method"
-            }
             return configured.copy(
                 owner = function.owner,
                 method = function.name,
                 parameters = parameters,
-                inputs = inputs,
             )
         }
-
-        private fun defaultInputs(type: Class<*>, owner: Class<*>): List<Any?> =
-            when (type) {
-                String::class.java,
-                CharSequence::class.java ->
-                    listOf(null, "", "a", "abc", "abcdef", "A\u0000\ud83d\ude00")
-                Int::class.javaPrimitiveType -> (-8..8).toList() + 64
-                Boolean::class.javaPrimitiveType -> listOf(false, true)
-                ByteArray::class.java ->
-                    listOf(
-                        null,
-                        byteArrayOf(),
-                        byteArrayOf(0),
-                        byteArrayOf(1, 2, 3),
-                        ByteArray(16) { (it * 17).toByte() },
-                        byteArrayOf(-128, 127),
-                    ) +
-                        owner.fields
-                            .sortedBy { it.name }
-                            .filter {
-                                Modifier.isPublic(it.modifiers) &&
-                                    Modifier.isStatic(it.modifiers) &&
-                                    Modifier.isFinal(it.modifiers) &&
-                                    it.type == type &&
-                                    (it.get(null) as? ByteArray)?.isEmpty() == true
-                            }
-                            .map { mapOf("\$field" to "${it.declaringClass.name}.${it.name}") }
-                else ->
-                    error(
-                        "Automatic input generation is not supported for ${type.name}; configure an adapter"
-                    )
-            }
 
         internal fun generateProxy(corpus: JvmCorpusConfiguration): String {
             val method =

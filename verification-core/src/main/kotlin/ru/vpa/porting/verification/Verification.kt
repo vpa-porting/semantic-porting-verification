@@ -2,7 +2,6 @@ package ru.vpa.porting.verification
 
 import java.lang.reflect.Array as JavaArray
 import java.nio.file.Path
-import java.util.Random
 
 /** Ordinary values: null, numbers, booleans, strings, arrays, lists and string-keyed maps. */
 typealias InputCase = Map<String, Any?>
@@ -100,9 +99,7 @@ data class VerificationSubject(
 interface VerificationAdapter : AutoCloseable {
     val subject: VerificationSubject
 
-    fun learningInputs(): List<InputCase>
-
-    fun freshInputs(previous: List<InputCase>, seed: Long, count: Int): List<InputCase>
+    fun loadSpecifications(specification: Path) {}
 
     fun replayInputs(rows: List<Observation>): List<InputCase>
 
@@ -112,6 +109,9 @@ interface VerificationAdapter : AutoCloseable {
 }
 
 interface VerificationProgram : AutoCloseable {
+    /** Generate and execute inputs using the platform's testing engine, excluding prior inputs. */
+    fun test(previous: List<InputCase>, seed: Long, runs: Int, directory: Path): List<Observation>
+
     /**
      * Observations and coverage must describe these executions; the core never fabricates
      * intermediate values.
@@ -122,27 +122,4 @@ interface VerificationProgram : AutoCloseable {
         get() = emptyMap()
 
     override fun close() {}
-}
-
-/** Shared bounded generator. An adapter supplies domain values, not the verification algorithm. */
-// TODO: coverage-guided generation and deriving domain inputs from the formal specification.
-// A signature alone cannot identify valid encodings, shared instances or application state.
-fun uniqueInputs(
-    previous: List<InputCase>,
-    seed: Long,
-    count: Int,
-    generate: (Random) -> InputCase,
-    initial: List<InputCase> = emptyList(),
-): List<InputCase> {
-    require(count in 1..10_000)
-    val random = Random(seed)
-    val used = previous.map(::inputKey).toMutableSet()
-    val result = mutableListOf<InputCase>()
-    for (input in initial) if (result.size < count && used.add(inputKey(input))) result += input
-    repeat(maxOf(1000, count * 100)) {
-        if (result.size == count) return result
-        val input = generate(random)
-        if (used.add(inputKey(input))) result += input
-    }
-    error("The input generator did not produce $count new distinct inputs")
 }

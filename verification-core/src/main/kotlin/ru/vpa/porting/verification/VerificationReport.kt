@@ -40,6 +40,17 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
                 appendLine("- [${relative(file)}](${relative(file)}): $count differences")
                 val coverage = file.resolveSibling("coverage.json")
                 if (Files.exists(coverage)) link(coverage)
+                for (name in
+                    listOf(
+                        "jazzer.json",
+                        "jazzer-command.json",
+                        "jazzer.log",
+                        "jazzer-coverage.txt",
+                        "jazzer-observations.jsonl",
+                    )) {
+                    val artifact = file.resolveSibling(name)
+                    if (Files.exists(artifact)) link(artifact)
+                }
             }
             appendLine("\n## 2. Exact input passed to Daikon\n")
             val command = daikon.resolve("command.json")

@@ -4,7 +4,6 @@ import java.lang.reflect.Array as JavaArray
 import java.lang.reflect.InvocationTargetException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Random
 import org.objectweb.asm.Type
 import ru.vpa.porting.verification.InputCase
 import ru.vpa.porting.verification.Observation
@@ -13,7 +12,6 @@ import ru.vpa.porting.verification.VerificationOptions
 import ru.vpa.porting.verification.VerificationProgram
 import ru.vpa.porting.verification.VerificationSubject
 import ru.vpa.porting.verification.snapshotValue
-import ru.vpa.porting.verification.uniqueInputs
 import ru.vpa.porting.verification.valuesEqual
 
 data class JvmCall(
@@ -53,8 +51,6 @@ abstract class JvmVerificationAdapter(
     protected val options: VerificationOptions,
     id: String,
     private val call: JvmCall,
-    private val learning: List<InputCase>,
-    private val randomInput: (Random) -> InputCase,
     bindings: Map<String, String> = emptyMap(),
     metadata: Map<String, String> = emptyMap(),
 ) : VerificationAdapter {
@@ -207,11 +203,6 @@ abstract class JvmVerificationAdapter(
         }
     }
 
-    override fun learningInputs() = learning
-
-    override fun freshInputs(previous: List<InputCase>, seed: Long, count: Int) =
-        uniqueInputs(previous, seed, count, randomInput)
-
     override fun replayInputs(rows: List<Observation>): List<InputCase> = rows.map { row ->
         call.argumentFields.associateWith { name ->
             val reference = row.values["${name.removeSuffix("[..]")}_reference"] as? String
@@ -260,10 +251,14 @@ abstract class JvmVerificationAdapter(
         val methods =
             try {
                 Files.writeString(temporary, Files.readString(specification))
-                migrate(temporary)
+                migrate(specification = temporary)
             } finally {
                 Files.deleteIfExists(temporary)
             }
+        return attach(methods = methods)
+    }
+
+    internal fun attach(methods: JvmMethods): VerificationProgram {
         fun method(type: Class<*>) =
             type.methods.single { method ->
                 method.name == call.method &&
@@ -277,14 +272,26 @@ abstract class JvmVerificationAdapter(
 
             override fun close() = methods.close()
 
+            override fun test(previous: List<InputCase>, seed: Long, runs: Int, directory: Path) =
+                JazzerInputs.run(
+                    options = options,
+                    subject = subject,
+                    call = call,
+                    methods = methods,
+                    previous = previous,
+                    seed = seed,
+                    runs = runs,
+                    directory = directory,
+                )
+
             override fun observe(inputs: List<InputCase>, directory: Path): List<Observation> {
                 coverage?.reset()
                 val rows = inputs.map { input ->
-                    val a = createArguments(input, source.parameterTypes.toList())
-                    val b = createArguments(input, target.parameterTypes.toList())
-                    val features = observeArguments(input, a)
-                    val original = invoke(source, a)
-                    val generated = invoke(target, b)
+                    val a = createArguments(input = input, types = source.parameterTypes.toList())
+                    val b = createArguments(input = input, types = target.parameterTypes.toList())
+                    val features = observeArguments(input = input, args = a)
+                    val original = invoke(method = source, arguments = a)
+                    val generated = invoke(method = target, arguments = b)
                     val values =
                         features +
                             mapOf(
@@ -305,10 +312,11 @@ abstract class JvmVerificationAdapter(
                             )
                         else emptyMap()
                     Observation(
-                        valuesEqual(original.value, generated.value) &&
-                            original.exceptionClass == generated.exceptionClass &&
-                            (aliases.isEmpty() || sourceAlias == targetAlias),
-                        values + aliases,
+                        matches =
+                            valuesEqual(a = original.value, b = generated.value) &&
+                                original.exceptionClass == generated.exceptionClass &&
+                                (aliases.isEmpty() || sourceAlias == targetAlias),
+                        values = values + aliases,
                     )
                 }
                 coverage?.write(directory)

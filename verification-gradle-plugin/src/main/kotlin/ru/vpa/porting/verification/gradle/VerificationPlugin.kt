@@ -32,7 +32,6 @@ abstract class VerificationCheck @Inject constructor(private val checkName: Stri
     abstract val owner: Property<String>
     abstract val method: Property<String>
     abstract val parameters: MapProperty<String, String>
-    abstract val inputs: MapProperty<String, List<Any?>>
     abstract val bindings: MapProperty<String, String>
     abstract val expectedCalls: Property<Int>
     abstract val framework: Property<String>
@@ -43,23 +42,19 @@ abstract class VerificationCheck @Inject constructor(private val checkName: Stri
     init {
         sourceDirectory.convention("")
         parameters.convention(emptyMap())
-        inputs.convention(emptyMap())
         owner.convention("")
         method.convention("")
         bindings.convention(emptyMap())
         expectedCalls.convention(0)
-        framework.convention("direct")
+        framework.convention("jazzer")
         testMethod.convention("differential")
         mode.convention("infer")
         repair.convention(true)
     }
 
-    fun staticField(name: String): Map<String, String> = mapOf("\$field" to name)
-
-    fun parameter(name: String, type: String, values: List<Any?>) {
+    fun parameter(name: String, type: String) {
         val field = if (type.endsWith("[]") && !name.endsWith("[..]")) "$name[..]" else name
         parameters.put(field, type)
-        inputs.put(field, values)
     }
 
     fun function(signature: String) {
@@ -183,7 +178,6 @@ class VerificationPlugin : Plugin<Project> {
                                 owner = check.owner.get(),
                                 method = check.method.get(),
                                 parameters = check.parameters.get(),
-                                inputs = check.inputs.get(),
                                 bindings = check.bindings.get(),
                                 libraries = libraries.files.map { it.absolutePath },
                                 classpath = execution.classpath.files.map { it.absolutePath },

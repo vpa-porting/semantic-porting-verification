@@ -19,7 +19,6 @@ class VerificationSessionTest {
             inputKey(mapOf("x" to longArrayOf(Long.MAX_VALUE))),
             inputKey(mapOf("x" to listOf(Long.MAX_VALUE))),
         )
-        assertFailsWith<IllegalStateException> { uniqueInputs(listOf(a), 42, 1, { b }) }
     }
 
     /** Models an external execution protocol; the core only receives JSON observations. */
@@ -44,17 +43,23 @@ class VerificationSessionTest {
 
         private fun input(x: Int) = mapOf("x" to x)
 
-        override fun learningInputs() = listOf(input(1))
-
-        override fun freshInputs(previous: List<InputCase>, seed: Long, count: Int) =
-            listOf(input(2))
-
         override fun replayInputs(rows: List<Observation>) = rows.map {
             mapOf("x" to it.values.getValue("x"))
         }
 
         override fun prepare(specification: Path) =
             object : VerificationProgram {
+                override fun test(
+                    previous: List<InputCase>,
+                    seed: Long,
+                    runs: Int,
+                    directory: Path,
+                ) =
+                    observe(
+                        inputs = listOf(input(x = 1), input(x = 2)).filter { it !in previous },
+                        directory = directory,
+                    )
+
                 override fun observe(inputs: List<InputCase>, directory: Path) =
                     inputs.map { values ->
                         val x = values.getValue("x") as Int
@@ -81,15 +86,16 @@ class VerificationSessionTest {
         val directory = Files.createTempDirectory("verification-session")
         val specification =
             directory.resolve("original.lsl").also { Files.writeString(it, "original") }
-        val adapter = Adapter(false)
+        val adapter = Adapter(differs = false)
         val output = directory.resolve("result")
         VerificationSession(
-                adapter,
-                VerificationOptions(
-                    specification.toString(),
-                    output.toString(),
-                    mode = "differential",
-                ),
+                adapter = adapter,
+                options =
+                    VerificationOptions(
+                        sourceSpecification = specification.toString(),
+                        outputDirectory = output.toString(),
+                        mode = "differential",
+                    ),
             )
             .run()
         assertEquals(2, DaikonTrace.read(output.resolve("differential")).size)
@@ -105,16 +111,17 @@ class VerificationSessionTest {
         val directory = Files.createTempDirectory("verification-failure")
         val specification =
             directory.resolve("original.lsl").also { Files.writeString(it, "original") }
-        val adapter = Adapter(true)
+        val adapter = Adapter(differs = true)
         val output = directory.resolve("result")
         assertFailsWith<IllegalStateException> {
             VerificationSession(
-                    adapter,
-                    VerificationOptions(
-                        specification.toString(),
-                        output.toString(),
-                        mode = "differential",
-                    ),
+                    adapter = adapter,
+                    options =
+                        VerificationOptions(
+                            sourceSpecification = specification.toString(),
+                            outputDirectory = output.toString(),
+                            mode = "differential",
+                        ),
                 )
                 .run()
         }
