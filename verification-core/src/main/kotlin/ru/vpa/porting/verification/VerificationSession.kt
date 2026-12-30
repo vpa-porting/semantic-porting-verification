@@ -43,7 +43,8 @@ class VerificationSession(
                     return@use execution.finish(
                         before = rows,
                         refinement =
-                            if (options.suppliedSpecification == null) "disabled" else "supplied",
+                            if (options.suppliedSpecification == null) RefinementStatus.DISABLED
+                            else RefinementStatus.SUPPLIED,
                     )
                 }
                 require(options.mode == "infer") { "Unsupported mode: ${options.mode}" }
@@ -88,19 +89,17 @@ class VerificationSession(
                 // 7. Generate complete candidate specifications from the inferred predicates.
                 val proposal =
                     refinement.generate(before = allRows, predicates = predicates)
-                        ?: return@use execution.finish(before = allRows, refinement = "not_found")
+                        ?: return@use execution.finish(
+                            before = allRows,
+                            refinement = refinement.status,
+                        )
                 // 8. Replan, compile and differentially validate saved and held-out inputs.
                 val after =
                     refinement.verify(baseline = program, before = allRows, proposal = proposal)
                 execution.finish(
                     before = allRows,
                     after = after?.rows,
-                    refinement =
-                        when {
-                            after == null -> "not_found"
-                            !after.validated -> "failed"
-                            else -> "validated"
-                        },
+                    refinement = refinement.status,
                 )
             } catch (error: Throwable) {
                 execution.recordFailure(error = error)

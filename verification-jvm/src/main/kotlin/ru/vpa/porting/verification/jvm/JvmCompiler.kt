@@ -7,6 +7,7 @@ import java.nio.file.Path
 import javax.tools.DiagnosticCollector
 import javax.tools.JavaFileObject
 import javax.tools.ToolProvider
+import ru.vpa.porting.verification.VerificationCompilationException
 
 /** Owns Java compilation and class loaders. Migration backends only produce source files. */
 internal object JvmCompiler {
@@ -39,8 +40,8 @@ internal object JvmCompiler {
                         "-d",
                         output.toString(),
                     )
-                check(
-                    compiler
+                if (
+                    !(compiler
                         .getTask(
                             null,
                             manager,
@@ -49,10 +50,12 @@ internal object JvmCompiler {
                             null,
                             manager.getJavaFileObjectsFromPaths(files),
                         )
-                        .call()
-                ) {
-                    "Java compilation failed:\n${diagnostics.diagnostics.joinToString("\n")}"
-                }
+                        .call())
+                )
+                    throw VerificationCompilationException(
+                        message =
+                            "Java compilation failed:\n${diagnostics.diagnostics.joinToString("\n")}"
+                    )
             }
             val parent =
                 if (directory == sourceDirectory) sourceParent

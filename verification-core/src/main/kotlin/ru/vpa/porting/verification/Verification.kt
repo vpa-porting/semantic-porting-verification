@@ -87,12 +87,28 @@ enum class VerificationStatus {
     ERROR,
 }
 
+enum class RefinementStatus {
+    DISABLED,
+    SUPPLIED,
+    UNCHANGED,
+    NO_SEPARATOR,
+    NO_LEGAL_CANDIDATE,
+    CANDIDATE_COMPILE_ERROR,
+    CANDIDATE_PREPARATION_ERROR,
+    CANDIDATE_REJECTED,
+    VALIDATION_FAILED,
+    VALIDATED,
+    INCOMPLETE,
+}
+
+class VerificationCompilationException(message: String) : IllegalStateException(message)
+
 /** Completion of analysis is separate from agreement of the tested programs. */
 data class VerificationResult(
     val status: VerificationStatus,
     val differencesBefore: Int,
     val differencesAfter: Int?,
-    val refinement: String,
+    val refinement: RefinementStatus,
 )
 
 data class VerificationSubject(

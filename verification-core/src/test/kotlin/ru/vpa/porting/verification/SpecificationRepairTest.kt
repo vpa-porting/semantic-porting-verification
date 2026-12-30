@@ -8,6 +8,169 @@ import org.junit.jupiter.api.Test
 
 class SpecificationRepairTest {
     @Test
+    fun `result expressions cannot move before initialization or into sibling and outer blocks`() {
+        val source =
+            """
+            libsl "1.0.0"; library Example version "1";
+            define action VALUE(n: int32): string;
+            define action KEEP(s: string): string;
+            type Example {}
+            automaton Example: Example {
+                fun choose(flag: bool, count: int32): string {
+                    var outer: string = action VALUE(count);
+                    if (flag) {
+                        var leftOnly: string = action VALUE(count);
+                        result = action KEEP(leftOnly);
+                    } else {
+                        var rightOnly: string = action VALUE(count);
+                        result = action KEEP(rightOnly);
+                    }
+                    result = action KEEP(outer);
+                }
+            }
+            """
+                .trimIndent()
+        val repairs =
+            generateSpecificationRepairs(
+                source = source,
+                owner = "Example",
+                function = "choose",
+                bindings = mapOf("limit" to "count"),
+                conditions = guard,
+                rows = listOf(row("a", "one"), row("b", "two")),
+                limit = 100,
+            )
+        for (name in listOf("leftOnly", "rightOnly")) {
+            val copies = repairs.filter { it.expression == "action KEEP($name)" }
+            assertEquals(1, copies.size)
+            assertEquals(
+                source.lines().indexOfFirst { "result = action KEEP($name);" in it } + 1,
+                copies.single().line,
+            )
+        }
+        val outer = repairs.filter { it.expression == "action KEEP(outer)" }
+        assertTrue(outer.isNotEmpty())
+        assertTrue(outer.all { it.line > source.lines().indexOfFirst { "var outer:" in it } + 1 })
+        val unknownGuard =
+            generateSpecificationRepairs(
+                source = source,
+                owner = "Example",
+                function = "choose",
+                bindings = mapOf("limit" to "leftOnly"),
+                conditions = guard,
+                rows = listOf(row("a", "one")),
+            )
+        assertTrue(unknownGuard.isEmpty())
+        val shadowed =
+            source.replace(
+                "result = action KEEP(rightOnly);",
+                "var count: int32 = 10;\n                    result = action VALUE(count);",
+            )
+        val shadowRepairs =
+            generateSpecificationRepairs(
+                source = shadowed,
+                owner = "Example",
+                function = "choose",
+                bindings = mapOf("limit" to "count"),
+                conditions = guard,
+                rows = listOf(row("a", "one"), row("b", "two")),
+                limit = 100,
+            )
+        assertTrue(shadowRepairs.none { it.expression == "action VALUE(count)" })
+    }
+
+    @Test
+    fun `missing separators and failed compilation have explicit different statuses`() {
+        val directory = Files.createTempDirectory("refinement-diagnostics")
+        val source = directory.resolve("source.lsl")
+        Files.writeString(
+            source,
+            """
+            libsl "1.0.0"; library Example version "1";
+            define action VALUE(n: int32): int32;
+            type Example {}
+            automaton Example: Example { fun choose(count: int32): int32 { result = action VALUE(count); } }
+            """
+                .trimIndent(),
+        )
+        val adapter =
+            object : VerificationAdapter {
+                override val subject =
+                    VerificationSubject(
+                        id = "fixture",
+                        owner = "Example",
+                        function = "choose",
+                        columns = mapOf("limit" to "int"),
+                        inputs = setOf("limit"),
+                        bindings = mapOf("limit" to "count"),
+                    )
+
+                override fun replayInputs(rows: List<Observation>) = rows.map {
+                    mapOf("limit" to it.values.getValue("limit"))
+                }
+
+                override fun prepare(specification: Path): VerificationProgram =
+                    throw VerificationCompilationException(
+                        message = "fixture compiler rejected candidate"
+                    )
+            }
+        val before = listOf(row(input = 1, result = 0))
+        fun execution(name: String) =
+            VerificationExecution(
+                    adapter = adapter,
+                    options =
+                        VerificationOptions(
+                            sourceSpecification = source.toString(),
+                            outputDirectory = directory.resolve(name).toString(),
+                        ),
+                )
+                .also { it.start() }
+        val missing = SpecificationRefinement(execution = execution(name = "missing"))
+        assertEquals(null, missing.generate(before = before, predicates = emptyList()))
+        assertEquals(RefinementStatus.NO_SEPARATOR, missing.status)
+        val failedExecution = execution(name = "failed")
+        val refinement = SpecificationRefinement(execution = failedExecution)
+        val proposal =
+            requireNotNull(
+                refinement.generate(
+                    before = before,
+                    predicates =
+                        listOf(
+                            Predicate(
+                                programPoint = "fixture.mismatches:::POINT",
+                                condition = guard.single(),
+                            )
+                        ),
+                )
+            )
+        val unused =
+            object : VerificationProgram {
+                override fun test(
+                    previous: List<InputCase>,
+                    seed: Long,
+                    runs: Int,
+                    directory: Path,
+                ): List<Observation> = error("Must not fuzz an uncompiled candidate")
+
+                override fun observe(inputs: List<InputCase>, directory: Path): List<Observation> =
+                    error("Must not execute an uncompiled candidate")
+            }
+        assertEquals(
+            null,
+            refinement.verify(baseline = unused, before = before, proposal = proposal),
+        )
+        assertEquals(RefinementStatus.CANDIDATE_COMPILE_ERROR, refinement.status)
+        val result = failedExecution.finish(before = before, refinement = refinement.status)
+        assertEquals(VerificationStatus.ERROR, result.status)
+        failedExecution.writeReport()
+        val report = Files.readString(directory.resolve("failed/report.md"))
+        assertTrue("CANDIDATE_COMPILE_ERROR" in report)
+        val details = Files.readString(directory.resolve("failed/refinement/refinement.json"))
+        assertTrue("fixture compiler rejected candidate" in details)
+        assertTrue(!Files.exists(directory.resolve("failed/refinement/validated.lsl")))
+    }
+
+    @Test
     fun `rebuilt candidate must pass independent differential fuzzing before export`() {
         for (introduceFailure in listOf(false, true)) {
             val directory = Files.createTempDirectory("final-differential")

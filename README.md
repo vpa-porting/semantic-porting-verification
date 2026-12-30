@@ -20,7 +20,7 @@ Keep gradlePluginPortal(), mavenCentral() and maven("https://jitpack.io") there 
 In build.gradle.kts:
 
 ```kotlin
-plugins { id("ru.vpa.porting.verification") version "0.8.0-SNAPSHOT" }
+plugins { id("ru.vpa.porting.verification") version "0.9.0-SNAPSHOT" }
 
 verification {
     backendClass.set("example.JavaMigrationBackend")
@@ -81,6 +81,8 @@ The plugin resolves the official Daikon 5.9.2 distribution through an isolated `
 
 `result.json` and the report headline distinguish `PASSED`, `DIFFERENCES_FOUND` and `ERROR`. Successful Daikon execution alone does not mean verification passed. With repair disabled, remaining differences still make the CLI/Gradle task fail after saving the analysis. The language-neutral `VerificationSession.run()` returns the typed result; technical errors throw. Corpus summaries use the same result.
 
+The typed refinement status explains where processing stopped: `NO_SEPARATOR` (no fully observed, bound condition separates the saved groups), `NO_LEGAL_CANDIDATE` (no legal expression/location), `CANDIDATE_COMPILE_ERROR`, `CANDIDATE_PREPARATION_ERROR`, `CANDIDATE_REJECTED` (saved tests), or `VALIDATION_FAILED` (held-out/final checks). Successful cases report `UNCHANGED` or `VALIDATED`; disabled and direct supplied-specification checks are separate. Compiler/preparation failures yield an overall `ERROR`, while detected behavioral differences remain recorded. The report includes the reason and a short error summary; `refinement.json` retains every attempt and full diagnostics. A missing after-count means no accepted candidate, not that refinement was silently disabled.
+
 For a generated or supplied candidate, saved observations are replayed first. A held-out baseline dataset then checks the candidate without influencing selection. Finally, the complete `candidate.lsl` is migrated/compiled again and the rebuilt candidate receives its own fresh Jazzer run under `refinement/differential`; all earlier inputs are excluded. Only success in every stage exports `validated.lsl`. A failed final run is retained and never triggers selection of another candidate. `verification.sourceSpec` directly tests an externally updated specification; `verification.candidateSpec` tests it against the baseline through refinement even when automatic repair is disabled.
 
 For another language/platform, implement `VerificationAdapter` / `VerificationProgram` in the core and call `VerificationSession.run()`. The corpus DSL above is the ready-made JVM integration. The JVM corpus adapter requires `framework = "jazzer"` (the default). For other platforms, `VerificationProgram.test` integrates the chosen generation/execution engine and `observe` replays explicit inputs. The built-in `testMethod` is differential comparison.
@@ -108,7 +110,7 @@ All native invariant instances are exported. `DaikonPredicateCatalog.java` expli
 
 The main report summarizes unconverted properties in one sentence and links the full `predicates.json` and `predicate-support.json`. `evaluation.json` / `evaluation.txt` list structured input conditions associated with differences, assessed on actual observations; self-comparisons and conditions covering all matching observations are removed from this view. The raw export remains unchanged in scope. Conditions are correlations, not demonstrated causes or automatically accepted contracts.
 
-Current repair tries input atoms/pairs and at most 16 guarded edits before semantic-action statement tails. It reuses literals, matching inputs or existing expressions. Overloads are narrowed by modeled parameter names; ambiguity yields no repair rather than editing an arbitrary declaration. Exception/state synthesis and larger rule compositions remain unsupported. Selection uses saved cases, followed by held-out replay and the independent final differential run. Finite agreement and an accepted SMT migration plan are evidence relative to observations/models, not a proof against a black box.
+Current repair tries input atoms/pairs and at most 16 guarded edits before semantic-action statement tails, including before an enclosing conditional. It reuses literals, matching inputs or existing expressions. The existing LibSL AST tracks each referenced declaration: a reused local must be initialized, visible in the destination block and resolve to the same declaration. Sibling branches and shadowed variables cannot supply a value. Uninitialized locals are conservatively excluded even if assigned later. Overloads are narrowed by modeled parameter names; ambiguity yields no repair rather than editing an arbitrary declaration. Exception/state synthesis and larger rule compositions remain unsupported. Selection uses saved cases, followed by held-out replay and the independent final differential run. Finite agreement and an accepted SMT migration plan are evidence relative to observations/models, not a proof against a black box.
 
 ## Required next-release work
 

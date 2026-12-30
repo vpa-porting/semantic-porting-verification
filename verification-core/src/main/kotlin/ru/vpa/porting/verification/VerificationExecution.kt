@@ -19,16 +19,24 @@ internal class VerificationExecution(
     fun finish(
         before: List<Observation>,
         after: List<Observation>? = null,
-        refinement: String = "disabled",
+        refinement: RefinementStatus = RefinementStatus.DISABLED,
     ): VerificationResult {
         val remaining = (after ?: before).count { !it.matches }
         val result =
             VerificationResult(
                 status =
                     when {
-                        refinement == "not_found" && options.candidateSpecification != null ->
-                            VerificationStatus.ERROR
-                        remaining == 0 && refinement != "failed" -> VerificationStatus.PASSED
+                        refinement in
+                            setOf(
+                                RefinementStatus.CANDIDATE_COMPILE_ERROR,
+                                RefinementStatus.CANDIDATE_PREPARATION_ERROR,
+                            ) -> VerificationStatus.ERROR
+                        remaining == 0 &&
+                            refinement !in
+                                setOf(
+                                    RefinementStatus.VALIDATION_FAILED,
+                                    RefinementStatus.CANDIDATE_REJECTED,
+                                ) -> VerificationStatus.PASSED
                         else -> VerificationStatus.DIFFERENCES_FOUND
                     },
                 differencesBefore = before.count { !it.matches },
@@ -37,7 +45,7 @@ internal class VerificationExecution(
             )
         Files.writeString(root.resolve("result.json"), DaikonTrace.jsonText(value = result))
         println(
-            "Verification: ${result.status}; differences before: ${result.differencesBefore}; after: ${result.differencesAfter ?: "not checked"}"
+            "Verification: ${result.status}; differences before: ${result.differencesBefore}; after: ${result.differencesAfter ?: "no accepted candidate"}; refinement: $refinement"
         )
         return result
     }
@@ -152,7 +160,7 @@ internal class VerificationExecution(
                         status = VerificationStatus.ERROR,
                         differencesBefore = differencesBefore,
                         differencesAfter = null,
-                        refinement = "incomplete",
+                        refinement = RefinementStatus.INCOMPLETE,
                     )
             ),
         )

@@ -30,7 +30,7 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
             if (Files.exists(resultFile)) {
                 val result = DaikonTrace.readObject(file = resultFile)
                 appendLine(
-                    "Result: **${result["status"]}**. Differences before: ${result["differencesBefore"]}; after: ${result["differencesAfter"] ?: "not checked"}. Refinement: ${result["refinement"]}.\n"
+                    "Result: **${result["status"]}**. Differences before: ${result["differencesBefore"]}; after: ${result["differencesAfter"] ?: "no accepted candidate"}. Refinement: **${result["refinement"]}**.\n"
                 )
             }
             for (name in listOf("result.json", "session.json", "method.json", "failure.json")) {
@@ -118,8 +118,18 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
             if (Files.exists(repair.resolve("refinement.json"))) {
                 val result = DaikonTrace.readObject(repair.resolve("refinement.json"))
                 appendLine(
-                    "Candidate origin: ${result["candidateOrigin"] ?: "unavailable"}; validation: ${result["validationStatus"]}.\n"
+                    "Candidate origin: ${result["candidateOrigin"] ?: "unavailable"}; validation: **${result["validationStatus"]}**.\n"
                 )
+                result["reason"]?.let { appendLine("Reason: $it\n") }
+                val errors =
+                    (result["attempts"] as? List<*>)
+                        ?.filterIsInstance<Map<*, *>>()
+                        ?.filter { it["failure"] != null }
+                        .orEmpty()
+                if (errors.isNotEmpty())
+                    appendLine(
+                        "Candidate errors: ${errors.groupingBy { it["status"] }.eachCount()}. Full compiler/planner messages: refinement.json.\n"
+                    )
                 appendLine(
                     "Validation concerns the recorded and held-out test inputs. validated.lsl is exported only after successful checks.\n"
                 )

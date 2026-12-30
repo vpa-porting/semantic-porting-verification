@@ -18,6 +18,8 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
     private val options = execution.options
     private val subject = execution.subject
     private val directory = execution.root.resolve("refinement")
+    var status = RefinementStatus.INCOMPLETE
+        private set
 
     fun generate(before: List<Observation>, predicates: List<Predicate>): RefinementProposal? {
         Files.createDirectories(directory)
@@ -61,8 +63,9 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                 .minByOrNull { it.conditions.size }
                 ?.conditions
                 ?: return reject(
+                    status = RefinementStatus.NO_SEPARATOR,
                     reason =
-                        "No fully observed condition with LibSL bindings separates the saved differences"
+                        "No fully observed condition with LibSL bindings separates the saved differences",
                 )
         val candidates =
             generateSpecificationRepairs(
@@ -76,6 +79,12 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                 exceptionField = subject.exceptionField,
                 parameterNames = subject.parameterNames,
             )
+        if (candidates.isEmpty())
+            return reject(
+                status = RefinementStatus.NO_LEGAL_CANDIDATE,
+                reason =
+                    "No in-scope expression and semantic-action location can realize the inferred condition",
+            )
         return RefinementProposal(conditions = conditions, candidates = candidates)
     }
 
@@ -87,7 +96,8 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
         if (before.all { it.matches } && proposal.candidates.isEmpty()) {
             Files.copy(execution.original, directory.resolve("validated.lsl"))
             writeResult(
-                result = mapOf("candidateOrigin" to "unchanged", "validationStatus" to "passed"),
+                status = RefinementStatus.UNCHANGED,
+                result = mapOf("candidateOrigin" to "unchanged"),
                 description = "No differences observed; original specification copied unchanged.",
             )
             return RefinementValidation(rows = before, validated = true)
@@ -101,7 +111,15 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                 try {
                     execution.prepare(specification = file)
                 } catch (error: Exception) {
-                    attempts += mapOf("line" to repair.line, "failure" to error.message)
+                    attempts +=
+                        mapOf(
+                            "line" to repair.line,
+                            "status" to
+                                if (error is VerificationCompilationException)
+                                    RefinementStatus.CANDIDATE_COMPILE_ERROR
+                                else RefinementStatus.CANDIDATE_PREPARATION_ERROR,
+                            "failure" to error.message,
+                        )
                     continue
                 }
             val after =
@@ -171,11 +189,12 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
             if (passed)
                 Files.copy(directory.resolve("candidate.lsl"), directory.resolve("validated.lsl"))
             writeResult(
+                status =
+                    if (passed) RefinementStatus.VALIDATED else RefinementStatus.VALIDATION_FAILED,
                 result =
                     mapOf(
                         "candidateOrigin" to
                             if (options.candidateSpecification == null) "automatic" else "manual",
-                        "validationStatus" to if (passed) "passed" else "failed",
                         "conditions" to proposal.conditions,
                         "guard" to repair.guard,
                         "resultExpression" to repair.expression,
@@ -197,7 +216,18 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
             )
             return RefinementValidation(rows = finalRows, validated = passed)
         }
-        return reject(reason = "No candidate passed the saved cases", attempts = attempts)
+        val status =
+            when {
+                attempts.any { "result" in it } -> RefinementStatus.CANDIDATE_REJECTED
+                attempts.any { it["status"] == RefinementStatus.CANDIDATE_COMPILE_ERROR } ->
+                    RefinementStatus.CANDIDATE_COMPILE_ERROR
+                else -> RefinementStatus.CANDIDATE_PREPARATION_ERROR
+            }
+        return reject(
+            status = status,
+            reason = "No candidate passed preparation and the saved cases; see attempts",
+            attempts = attempts,
+        )
     }
 
     private fun compare(
@@ -217,11 +247,15 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                 },
         )
 
-    private fun reject(reason: String, attempts: List<Map<String, Any?>> = emptyList()): Nothing? {
+    private fun reject(
+        status: RefinementStatus,
+        reason: String,
+        attempts: List<Map<String, Any?>> = emptyList(),
+    ): Nothing? {
         writeResult(
+            status = status,
             result =
                 mapOf(
-                    "validationStatus" to "not_found",
                     "reason" to reason,
                     "attempts" to attempts,
                 ),
@@ -230,11 +264,17 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
         return null
     }
 
-    private fun writeResult(result: Map<String, Any?>, description: String) {
+    private fun writeResult(
+        status: RefinementStatus,
+        result: Map<String, Any?>,
+        description: String,
+    ) {
+        this.status = status
         Files.writeString(
             directory.resolve("refinement.json"),
-            DaikonTrace.jsonText(value = result),
+            DaikonTrace.jsonText(value = result + mapOf("validationStatus" to status)),
         )
         Files.writeString(directory.resolve("refinement.txt"), description + "\n")
+        println("Refinement: $status; $description")
     }
 }

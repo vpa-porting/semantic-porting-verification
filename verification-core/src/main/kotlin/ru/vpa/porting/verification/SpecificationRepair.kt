@@ -68,6 +68,52 @@ fun generateSpecificationRepairs(
                         parameterNames)
         } ?: return emptyList()
     val statements = nodes(declaration).filterIsInstance<LibSLParser.FunctionBodyStatementContext>()
+    val parameters =
+        declaration.functionHeader().functionDeclArgList()?.parameter().orEmpty().associate {
+            it.name.text to (it as ParseTree)
+        }
+    fun visible(statement: LibSLParser.FunctionBodyStatementContext): Map<String, ParseTree> =
+        buildMap {
+            putAll(parameters)
+            // Walk outer-to-inner blocks. A sibling branch never contributes declarations.
+            for (level in
+                generateSequence<ParseTree>(statement) { it.parent }
+                    .filterIsInstance<LibSLParser.FunctionBodyStatementContext>()
+                    .toList()
+                    .asReversed()) {
+                val siblings =
+                    (0 until level.parent.childCount)
+                        .map { level.parent.getChild(it) }
+                        .filterIsInstance<LibSLParser.FunctionBodyStatementContext>()
+                for (previous in siblings.takeWhile { it !== level }) {
+                    val variable = previous.variableDecl() ?: continue
+                    val name = variable.nameWithType().name.text
+                    remove(name) // An uninitialized shadow must not expose the outer value.
+                    if (variable.assignmentRight() != null) put(name, variable)
+                }
+            }
+        }
+    data class Expression(val text: String, val references: Map<String, ParseTree>)
+    val localNames = statements.mapNotNull { it.variableDecl()?.nameWithType()?.name?.text }.toSet()
+    fun candidateExpression(text: String, scope: Map<String, ParseTree>): Expression? {
+        val parser = LibSLParser(CommonTokenStream(LibSLLexer(CharStreams.fromString(text))))
+        val tree = parser.expression()
+        if (
+            parser.numberOfSyntaxErrors != 0 ||
+                parser.currentToken.type != org.antlr.v4.runtime.Token.EOF
+        )
+            return null
+        val references = mutableMapOf<String, ParseTree>()
+        for (access in nodes(tree).filterIsInstance<LibSLParser.QualifiedAccessContext>()) {
+            val name = access.periodSeparatedFullName()?.text ?: continue
+            val root = name.substringBefore('.')
+            if (root in scope) references[root] = scope.getValue(root)
+            else if ('.' !in name || root in localNames) return null
+        }
+        return Expression(text = text, references = references)
+    }
+    val guardReferences =
+        candidateExpression(text = guard, scope = parameters)?.references ?: return emptyList()
     val affected = rows.filter { row -> conditions.all { it.test(row.values) == true } }
     require(affected.isNotEmpty())
     val values =
@@ -76,25 +122,27 @@ fun generateSpecificationRepairs(
             .distinctBy { inputKey(mapOf("result" to it)) }
     val expressions = buildList {
         if (affected.all { it.values[exceptionField] == "" } && values.size == 1)
-            literal(values.single())?.let { add(it) }
+            literal(values.single())?.let {
+                candidateExpression(text = it, scope = parameters)?.let(::add)
+            }
         for ((field, expression) in bindings) {
             if (
                 affected.all {
                     field in it.values && valuesEqual(it.values[field], it.values[resultField])
                 }
             )
-                add(expression)
+                candidateExpression(text = expression, scope = parameters)?.let(::add)
         }
         for (statement in statements) {
             val assignment = statement.variableAssignment() ?: continue
             if (assignment.qualifiedAccess().text == "result") {
                 val expression = assignment.assignmentRight().expression()
-                add(
+                val text =
                     source.substring(
                         offset(expression.start.startIndex),
                         offset(expression.stop.stopIndex + 1),
                     )
-                )
+                candidateExpression(text = text, scope = visible(statement = statement))?.let(::add)
             }
         }
     }
@@ -106,7 +154,6 @@ fun generateSpecificationRepairs(
     )
     val sites =
         statements
-            .filter { it.ifStatement() == null }
             .mapNotNull { statement ->
                 val siblings =
                     (0 until statement.parent.childCount)
@@ -126,21 +173,31 @@ fun generateSpecificationRepairs(
     return sites
         .asSequence()
         .flatMap { site ->
-            expressions.asSequence().map { expression ->
-                val start = offset(site.statement.start.startIndex)
-                val indent = " ".repeat(site.statement.start.charPositionInLine)
-                val tail = source.substring(start, site.end).replace("\n", "\n    ")
-                val replacement =
-                    "if ($guard) {\n$indent    result = $expression;\n$indent} else {\n$indent    $tail\n$indent}"
-                SpecificationRepair(
-                    source.replaceRange(start, site.end, replacement),
-                    guard,
-                    expression,
-                    site.statement.start.line,
-                    site.actions,
-                )
-            }
+            val available = visible(statement = site.statement)
+            expressions
+                .asSequence()
+                .filter { expression ->
+                    (guardReferences.entries + expression.references.entries).all { (name, origin)
+                        ->
+                        available[name] === origin
+                    }
+                }
+                .map { expression ->
+                    val start = offset(site.statement.start.startIndex)
+                    val indent = " ".repeat(site.statement.start.charPositionInLine)
+                    val tail = source.substring(start, site.end).replace("\n", "\n    ")
+                    val replacement =
+                        "if ($guard) {\n$indent    result = ${expression.text};\n$indent} else {\n$indent    $tail\n$indent}"
+                    SpecificationRepair(
+                        source.replaceRange(start, site.end, replacement),
+                        guard,
+                        expression.text,
+                        site.statement.start.line,
+                        site.actions,
+                    )
+                }
         }
+        .distinctBy { it.text }
         .take(limit)
         .toList()
 }
