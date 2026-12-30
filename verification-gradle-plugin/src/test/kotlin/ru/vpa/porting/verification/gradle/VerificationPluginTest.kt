@@ -2,6 +2,7 @@ package ru.vpa.porting.verification.gradle
 
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -48,10 +49,12 @@ class VerificationPluginTest {
                 import ru.vpa.porting.verification.jvm.*;
                 public class ExampleBackend implements JvmMigrationBackend {
                     public List<JvmFunction> describe(java.nio.file.Path specification) {
-                        var parameters = new LinkedHashMap<String, String>();
-                        parameters.put("data", "byte[]");
-                        parameters.put("size", "int");
-                        return List.of(new JvmFunction("java.util.Arrays", "copyOf", parameters, false));
+                        return List.of("byte[]", "char[]").stream().map(type -> {
+                            var parameters = new LinkedHashMap<String, String>();
+                            parameters.put("data", type);
+                            parameters.put("size", "int");
+                            return new JvmFunction("java.util.Arrays", "copyOf", parameters, false);
+                        }).toList();
                     }
                     public JvmMigrationResult migrate(JvmMigrationRequest request) {
                         try {
@@ -82,6 +85,7 @@ class VerificationPluginTest {
                     sourceSpec.set("source.lsl")
                     targetSpec.set("target.lsl")
                     library.set("org.jetbrains.kotlin:kotlin-stdlib:2.1.10")
+                    function("copyOf(byte[], int)")
                     mode.set("differential")
                 }
             }
@@ -158,5 +162,41 @@ class VerificationPluginTest {
                 )
         )
         assertTrue(directory.resolve("build/overridden/sample/learn/predicates.json").isFile)
+        verify(
+            arguments =
+                listOf(
+                    "--offline",
+                    "-Pverification.function=",
+                    "-Pverification.cases=100",
+                    "-Pverification.output=build/batch",
+                )
+        )
+        val methods =
+            DaikonTrace.readJson(
+                    text = directory.resolve("build/batch/sample/methods.json").readText(),
+                    type = List::class.java,
+                )
+                .map { it as Map<*, *> }
+        assertTrue(methods.size == 2 && methods.all { it["status"] == "passed" })
+        assertTrue(directory.resolve("build/batch/sample/1-copyOf/report.md").isFile)
+        assertTrue(directory.resolve("build/batch/sample/2-copyOf/report.md").isFile)
+        verify(
+            arguments =
+                listOf(
+                    "--offline",
+                    "-Pverification.function=copyOf(char[], int)",
+                    "-Pverification.replay=${directory.resolve("build/batch/sample/2-copyOf/differential")}",
+                    "-Pverification.output=build/replayed",
+                )
+        )
+        assertEquals(
+            expected = 0,
+            actual =
+                (DaikonTrace.readObject(
+                            directory.resolve("build/replayed/sample/replay/replay.json").toPath()
+                        )["changedObservations"]
+                        as Number)
+                    .toInt(),
+        )
     }
 }

@@ -20,7 +20,7 @@ Keep gradlePluginPortal(), mavenCentral() and maven("https://jitpack.io") there 
 In build.gradle.kts:
 
 ```kotlin
-plugins { id("ru.vpa.porting.verification") version "0.6.0-SNAPSHOT" }
+plugins { id("ru.vpa.porting.verification") version "0.7.0-SNAPSHOT" }
 
 verification {
     backendClass.set("example.JavaMigrationBackend")
@@ -34,7 +34,9 @@ verification {
 
 The framework calls the backend's `loadSpecifications(source, target)` at the first pipeline stage; `describe(Path)` supplies modeled method metadata. The Java consumer reuses its existing LibSL parser and `toJavaType` mapper. It validates the native method in the real library JAR, creates a one-call Java proxy, migrates it, compiles both versions, and compares their results. There is no hand-written Api.java or required parameter list for this path.
 
-If the source specification contains one function, selection is automatic. Otherwise select the modeled function:
+Without a selector, every modeled function and overload in the source specification is verified. Each gets its own proxy, migration plan, Jazzer process and report. One failure does not stop the remaining methods; the corpus task fails after writing the summary if any method failed. `report.md` and `methods.json` at the corpus root link all method results. Internal LibSL procedures are expanded by the existing parser, not called as library methods.
+
+To verify a single modeled function, optionally select it:
 
 ```kotlin
 function("subarray")
@@ -49,7 +51,9 @@ Generated proxies contain one source-library call, so the framework requires exa
 
 Jazzer 0.30.0 is the only built-in JVM input-generation engine. A standalone worker loads the already compiled original and target proxies and calls the same comparator as replay for every fuzz input. Coverage instrumentation is restricted to the source owner (including nested classes), so real source-library branches guide libFuzzer mutations. Mismatches are recorded rather than thrown, letting discovery continue; an explicit state signal distinguishes agreement from divergence. The parent fails differential-only runs after collecting all observations when any differ.
 
-`FuzzedDataProvider` decodes String/CharSequence, byte[], int and boolean arguments. Nullable references and shared empty public static byte-array fields are included. Null/shared-reference choices are decoded before scalars, then variable-size contents; short raw inputs can therefore reach non-null branches without requiring all scalar bytes first. Internal limits (2048 bytes/characters, bounded integers and raw-input length) constrain resource usage; they are not inferred library contracts. There is no Cartesian product or Java Random generator, nor per-library alphabet/size configuration. Complex objects, receivers and void/state-only operations need an explicit platform adapter.
+`FuzzedDataProvider` decodes String/CharSequence, byte[], char[], byte, char, int, boolean, enums and StringBuilder arguments. Nullable references and shared empty public static byte-array fields are included. Null/shared-reference choices are decoded before scalars/enums, then variable-size contents. Payload sizes are fuzzed separately so several variable-size arguments can receive data. Internal limits (2048 bytes/characters, bounded integers and raw-input length) constrain resource usage; they are not inferred library contracts. There is no Cartesian product or Java Random generator, nor per-library alphabet/size configuration. Other complex objects and receivers need an explicit platform adapter.
+
+Path arguments use ordinary `exists`/`bytes` descriptors and independent file sandboxes for the original and generated calls. The generator covers null paths and present/missing distinct regular files; OpenOption[] values use StandardOpenOption constants. Reports retain pre/post file existence and bytes, including partial changes before exceptions. File aliasing, directories, permissions and mid-stream I/O failures are outside this built-in input domain. Void calls require at least one observed mutable argument. Missing files have one canonical descriptor so generated inputs remain unique after replay.
 
 `verification.cases` is the libFuzzer execution budget per phase (10,000 by default), not an exact number of unique inputs. `jazzer.json` records actual executions, accepted unique inputs and differences. Duplicate inputs and inputs from previous phases are excluded from the saved dataset, while fuzzing continues with coverage feedback. A held-out phase with no new inputs fails explicitly rather than claiming validation. Each phase retains its raw corpus, configuration, command, log, coverage report and live observations.
 
@@ -66,11 +70,13 @@ The library derives observations, null/length features, result/exception fields 
 ./gradlew verifyLeft -Pverification.repair=false        # observe and infer only
 ./gradlew verifyLeft -Pverification.replay=/path/to/validation
 ./gradlew verifyLeft -Pverification.sourceSpec=/path/to/validated.lsl
+./gradlew verifyMigbase64 -Pverification.mode=differential
+./gradlew verifyMigbase64 -Pverification.mode=differential '-Pverification.function=decode(char[])'
 ```
 
 The plugin resolves the official Daikon 5.9.2 distribution through an isolated `verificationDaikon` Gradle configuration and extracts its JAR into Gradle's cache. The first inference run downloads the versioned ZIP (about 100 MB); subsequent runs reuse the cache. Differential-only and replay runs do not resolve this dependency. Daikon runs in a separate process and is not added to the application or verification runtime classpath. To use a local JAR instead, set `verification.daikonJar` or pass `-PdaikonJar=/path/to/daikon.jar`; no automatic download occurs with an override.
 
-`verification.seed`, `verification.cases`, `verification.output`, `verification.coverage` and `verification.mode` override settings. Use a fresh output directory per run. The JVM defaults to Java 21, configurable with `javaVersion`. The verifier compiles `main` and its own `verification` source set. It neither compiles nor executes existing tests; ordinary test/fuzz tasks do not run the verifier.
+`verification.seed`, `verification.cases`, `verification.output`, `verification.coverage`, `verification.mode` and the optional `verification.function` selector override settings. The execution budget applies to each method. To replay a batch method's saved observations, select its full overload signature and pass that method's phase directory; its observation ID stays the same in batch and selected runs. Use a fresh output directory per run. The JVM defaults to Java 21, configurable with `javaVersion`. The verifier compiles `main` and its own `verification` source set. It neither compiles nor executes existing tests; ordinary test/fuzz tasks do not run the verifier.
 
 For another language/platform, implement `VerificationAdapter` / `VerificationProgram` in the core and call `VerificationSession.run()`. The corpus DSL above is the ready-made JVM integration. The JVM corpus adapter requires `framework = "jazzer"` (the default). For other platforms, `VerificationProgram.test` integrates the chosen generation/execution engine and `observe` replays explicit inputs. The built-in `testMethod` is differential comparison.
 
@@ -80,14 +86,14 @@ For another language/platform, implement `VerificationAdapter` / `VerificationPr
 2. `VerificationSession.kt`: the nine visible pipeline stages; `VerificationExecution.kt`: datasets/resources/artifacts; `SpecificationRefinement.kt`: separate candidate generation and differential validation.
 3. `PredicateChecks.kt` / `SpecificationRepair.kt`: conditions and placement before semantic actions.
 4. `DaikonTrace.kt` / `DaikonPredicates.java` / `VerificationReport.kt`: native input/output and reports; `DaikonPredicateCatalog.java`: every native class listed explicitly with its converter or TODO.
-5. `JvmCorpusAdapter.kt`: method discovery, proxy generation and migration boundary; `JvmCompiler.kt`: compilation/resource ownership; `JvmVerificationAdapter.kt`: shared comparison; `JazzerInputs.kt`: standalone fuzz worker and input decoding; `JvmCoverage.kt`: coverage for explicit replay.
+5. `JvmCorpusRunner.kt`: all-method dispatch and corpus summary; `JvmCorpusAdapter.kt`: method discovery, proxy generation and migration boundary; `JvmCompiler.kt`: compilation/resource ownership; `JvmVerificationAdapter.kt`: shared comparison; `JvmFiles.kt`: file reconstruction; `JazzerInputs.kt`: standalone fuzz worker and input decoding; `JvmCoverage.kt`: coverage for explicit replay.
 6. `VerificationPlugin.kt`: Gradle wiring only.
 
 The nine stages in `VerificationSession.run` are: load models → generate/compile test classes → fuzz → partition matches/mismatches → infer Daikon predicates → **TODO: separate SMT predicate queries** → generate candidate specifications → differential validation → report. Differential-only mode stops before inference. Replay reuses saved inputs/predicates.
 
 The Java backend reuses `LSLParser.parse`, `LibModel.mkModel`, `toJavaType` and the top-level `porting.tool.migrate` function. The migrator resolves the source call with JavaParser, calls the existing core's `Solver.solve` and `buildMigrationPlan`, then `Generator.generate` emits the target Java code. It currently chooses the first returned plan. Neither `MainKt` nor the old `CorpusHarness`/JUnit/Jazzer pipeline is invoked by verification.
 
-Both proxies are executed by reflection with independently reconstructed arguments. Comparison covers structural return values, exact exception classes, and whether an array result is the first argument by reference. Exception messages, arbitrary object state, post-call argument mutations and the complete alias graph are not compared. Jazzer source instrumentation guides generation and supplies fuzz coverage reports; isolated JaCoCo probes measure explicit replay datasets.
+Both proxies are executed by reflection with independently reconstructed arguments. Comparison covers structural return values, exact exception classes, post-call arrays/StringBuilder contents, file existence/bytes and whether the result aliases each array/builder argument. These states are recorded even when a call throws. Exception messages, arbitrary object state and the complete alias graph are not compared. Jazzer source instrumentation guides generation and supplies fuzz coverage reports; isolated JaCoCo probes measure explicit replay datasets.
 
 In infer mode, `DaikonTrace.write` exports labeled matches/mismatches and `runDaikon` invokes Daikon and its native invariant API. Daikon receives observations rather than program code. `generateCandidateConditions`/`evaluateConditions` assess predicates; native confidence/printing flags remain metadata rather than excluding candidates from explicit validation. Refinement requires LibSL bindings for every variable used in a guard; `generateSpecificationRepairs` proposes bounded edits before semantic-action statement tails. Each candidate re-enters the real migration/compiler/execution path. Separate SMT predicate queries and causal localization are not implemented; placement is a heuristic validated against saved and disjoint test data.
 

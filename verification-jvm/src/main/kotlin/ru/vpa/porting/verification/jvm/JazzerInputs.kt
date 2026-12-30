@@ -221,11 +221,13 @@ object JazzerInputs {
         // Scalars precede variable-size contents, which may use all remaining bytes.
         val input =
             parameters
-                .sortedBy { !it.second.isPrimitive }
+                .sortedBy { !it.second.isPrimitive && !it.second.isEnum }
                 .associate { (name, type) ->
                     val value: Any? =
                         when (type) {
                             Int::class.javaPrimitiveType -> data.consumeInt(-1024, 1024)
+                            Byte::class.javaPrimitiveType -> data.consumeByte()
+                            Char::class.javaPrimitiveType -> data.consumeChar().toString()
                             Boolean::class.javaPrimitiveType -> data.consumeBoolean()
                             else -> {
                                 val mode = referenceModes.getValue(name)
@@ -233,9 +235,56 @@ object JazzerInputs {
                                     mode == 0 -> null
                                     type == ByteArray::class.java && mode <= sharedArrays.size ->
                                         mapOf("\$field" to sharedArrays[mode - 1])
-                                    type == ByteArray::class.java -> data.consumeBytes(2048)
+                                    type.isEnum ->
+                                        (type.enumConstants[
+                                                    data.consumeInt(
+                                                        0,
+                                                        type.enumConstants.lastIndex,
+                                                    )]
+                                                as Enum<*>)
+                                            .name
+                                    type.isArray -> {
+                                        val count =
+                                            data.consumeInt(0, minOf(2048, data.remainingBytes()))
+                                        when (type.componentType) {
+                                            Byte::class.javaPrimitiveType ->
+                                                data.consumeBytes(count).toList()
+                                            Char::class.javaPrimitiveType ->
+                                                List(count / 2) { data.consumeChar().toString() }
+                                            java.nio.file.OpenOption::class.java -> {
+                                                val flags =
+                                                    java.nio.file.StandardOpenOption.values()
+                                                List(minOf(count, flags.size)) {
+                                                    flags[data.consumeInt(0, flags.lastIndex)].name
+                                                }
+                                            }
+                                            else ->
+                                                error("Unsupported Jazzer array type: ${type.name}")
+                                        }
+                                    }
                                     type == String::class.java ||
-                                        type == CharSequence::class.java -> data.consumeString(2048)
+                                        type == CharSequence::class.java ||
+                                        type == StringBuilder::class.java ->
+                                        data.consumeString(
+                                            data.consumeInt(0, minOf(2048, data.remainingBytes()))
+                                        )
+                                    type == Path::class.java -> {
+                                        val exists = data.consumeBoolean()
+                                        mapOf(
+                                            "exists" to exists,
+                                            "bytes" to
+                                                if (exists)
+                                                    data
+                                                        .consumeBytes(
+                                                            data.consumeInt(
+                                                                0,
+                                                                minOf(2048, data.remainingBytes()),
+                                                            )
+                                                        )
+                                                        .toList()
+                                                else emptyList<Byte>(),
+                                        )
+                                    }
                                     else -> error("Unsupported Jazzer input type: ${type.name}")
                                 }
                             }

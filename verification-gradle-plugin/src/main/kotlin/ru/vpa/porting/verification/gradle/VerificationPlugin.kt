@@ -155,7 +155,7 @@ class VerificationPlugin : Plugin<Project> {
                         "Verifies the ${check.name} corpus independently of test and fuzzTest."
                     execution.dependsOn(project.tasks.named(verification.classesTaskName))
                     execution.classpath = verification.runtimeClasspath + libraries
-                    execution.mainClass.set("ru.vpa.porting.verification.VerificationSession")
+                    execution.mainClass.set("ru.vpa.porting.verification.jvm.JvmCorpusRunner")
                     execution.javaLauncher.set(
                         toolchains.launcherFor {
                             it.languageVersion.set(
@@ -179,7 +179,7 @@ class VerificationPlugin : Plugin<Project> {
                                 targetSpecification = check.targetSpec.get(),
                                 backendClass = extension.backendClass.get(),
                                 owner = check.owner.get(),
-                                method = check.method.get(),
+                                method = value("function") ?: check.method.get(),
                                 parameters = check.parameters.get(),
                                 bindings = check.bindings.get(),
                                 libraries = libraries.files.map { it.absolutePath },

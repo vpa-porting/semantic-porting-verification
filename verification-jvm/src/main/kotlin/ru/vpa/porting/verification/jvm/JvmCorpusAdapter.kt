@@ -79,20 +79,38 @@ data class JvmCorpusConfiguration(
                     "char" -> Char::class.javaPrimitiveType!!
                     "String" -> String::class.java
                     "Object" -> Any::class.java
-                    else -> Class.forName(name)
+                    else ->
+                        try {
+                            Class.forName(name)
+                        } catch (error: ClassNotFoundException) {
+                            val separator = name.lastIndexOf('.')
+                            if (separator < 0) throw error
+                            resolveJvmType(name.replaceRange(separator, separator + 1, "$"))
+                        }
                 }
     }
 }
 
 /** The default JVM adapter is configured entirely through the verification Gradle block. */
-class JvmCorpusAdapter(private val options: VerificationOptions) : VerificationAdapter {
-    private val configured =
-        DaikonTrace.readJson(
-            text = Files.readString(Path.of(requireNotNull(options.adapterConfiguration))),
-            type = JvmCorpusConfiguration::class.java,
-        )
-    private val backend =
-        Class.forName(configured.backendClass).getConstructor().newInstance() as JvmMigrationBackend
+class JvmCorpusAdapter
+internal constructor(
+    private val options: VerificationOptions,
+    private val configured: JvmCorpusConfiguration,
+    private val backend: JvmMigrationBackend =
+        Class.forName(configured.backendClass).getConstructor().newInstance()
+            as JvmMigrationBackend,
+) : VerificationAdapter {
+    constructor(
+        options: VerificationOptions
+    ) : this(
+        options = options,
+        configured =
+            DaikonTrace.readJson(
+                text = Files.readString(Path.of(requireNotNull(options.adapterConfiguration))),
+                type = JvmCorpusConfiguration::class.java,
+            ),
+    )
+
     private lateinit var corpus: JvmCorpusConfiguration
     private lateinit var delegate: JvmVerificationAdapter
 
@@ -199,22 +217,7 @@ class JvmCorpusAdapter(private val options: VerificationOptions) : VerificationA
         ): JvmCorpusConfiguration {
             if (configured.parameters.isNotEmpty())
                 return configured.copy(method = configured.method.substringBefore('('))
-            val name = configured.method.substringBefore('(')
-            val signature =
-                configured.method
-                    .takeIf { '(' in it }
-                    ?.substringAfter('(')
-                    ?.removeSuffix(")")
-                    ?.split(',')
-                    ?.filter { it.isNotBlank() }
-                    ?.map { JvmCorpusConfiguration.resolveJvmType(it.trim()) }
-            val functions = modeled.filter {
-                (configured.owner.isBlank() || it.owner == configured.owner) &&
-                    (name.isBlank() || it.name == name) &&
-                    (signature == null ||
-                        it.parameters.values.map(JvmCorpusConfiguration::resolveJvmType) ==
-                            signature)
-            }
+            val functions = selectFunctions(configured = configured, modeled = modeled)
             require(functions.size == 1) {
                 "Choose one modeled overload for ${configured.owner}.${configured.method}: " +
                     functions.joinToString {
@@ -236,12 +239,34 @@ class JvmCorpusAdapter(private val options: VerificationOptions) : VerificationA
             )
         }
 
+        internal fun selectFunctions(
+            configured: JvmCorpusConfiguration,
+            modeled: List<JvmFunction>,
+        ): List<JvmFunction> {
+            val name = configured.method.substringBefore('(')
+            val signature =
+                configured.method
+                    .takeIf { '(' in it }
+                    ?.substringAfter('(')
+                    ?.removeSuffix(")")
+                    ?.split(',')
+                    ?.filter { it.isNotBlank() }
+                    ?.map { JvmCorpusConfiguration.resolveJvmType(it.trim()) }
+            return modeled.filter {
+                (configured.owner.isBlank() || it.owner == configured.owner) &&
+                    (name.isBlank() || it.name == name) &&
+                    (signature == null ||
+                        it.parameters.values.map(JvmCorpusConfiguration::resolveJvmType) ==
+                            signature)
+            }
+        }
+
         internal fun generateProxy(corpus: JvmCorpusConfiguration): String {
             val method =
                 Class.forName(corpus.owner)
                     .getMethod(corpus.method, *corpus.parameterTypes().toTypedArray())
-            require(Modifier.isStatic(method.modifiers) && method.returnType != Void.TYPE) {
-                "Automatic proxies require a public static method with an observable return value"
+            require(Modifier.isStatic(method.modifiers)) {
+                "Automatic proxies require a public static method"
             }
             require(corpus.wrapperClass.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
                 "Use a simple proxy class name"
@@ -255,10 +280,11 @@ class JvmCorpusAdapter(private val options: VerificationOptions) : VerificationA
                     "${type.canonicalName} ${names[index]}"
                 }
             val arguments = names.joinToString()
+            val returned = if (method.returnType == Void.TYPE) "" else "return "
             return """
                 public class ${corpus.wrapperClass} {
                     public static ${method.returnType.canonicalName} ${method.name}(${declarations.joinToString()}) throws Throwable {
-                        return ${method.declaringClass.canonicalName}.${method.name}($arguments);
+                        $returned${method.declaringClass.canonicalName}.${method.name}($arguments);
                     }
                 }
             """

@@ -55,10 +55,11 @@ abstract class JvmVerificationAdapter(
     metadata: Map<String, String> = emptyMap(),
 ) : VerificationAdapter {
     // TODO: built-in projections for arbitrary objects/nested arrays, instance receivers,
-    // post-call state, aliases between all arguments, async calls and void side effects.
+    // aliases between all arguments, async calls and arbitrary void side effects.
     // These require an explicit VerificationProgram today, rather than guessed observations.
     private fun toDaikonType(type: Class<*>): String =
-        if (type.isArray)
+        if (type.isEnum) "java.lang.String"
+        else if (type.isArray)
             toDaikonType(type.componentType).also {
                 require(!it.endsWith("[]")) { "Project nested arrays explicitly" }
             } + "[]"
@@ -66,6 +67,10 @@ abstract class JvmVerificationAdapter(
             when (type.name) {
                 "java.lang.String",
                 "java.lang.CharSequence",
+                "java.lang.StringBuilder",
+                "java.nio.file.Path",
+                "java.nio.file.OpenOption",
+                "void",
                 "char",
                 "java.lang.Character" -> "java.lang.String"
                 "boolean",
@@ -86,6 +91,16 @@ abstract class JvmVerificationAdapter(
             }
 
     private val parameters = call.argumentFields.zip(call.parameterTypes)
+    private val mutableParameters = parameters.filter { (_, type) ->
+        type.isArray || type == StringBuilder::class.java || type == Path::class.java
+    }
+
+    init {
+        require(call.returnType != Void.TYPE || mutableParameters.isNotEmpty()) {
+            "Void methods need an observable mutable argument or an explicit adapter"
+        }
+    }
+
     private val columns = buildMap {
         for ((name, type) in parameters) {
             put(name, toDaikonType(type))
@@ -93,6 +108,24 @@ abstract class JvmVerificationAdapter(
             if (!type.isPrimitive) put("${name.removeSuffix("[..]")}_reference", "java.lang.String")
             if (type.isArray || CharSequence::class.java.isAssignableFrom(type))
                 put("${name.removeSuffix("[..]")}_length", "int")
+            if (type == Path::class.java) {
+                put("${name}_exists", "boolean")
+                put("${name}_bytes[..]", "int[]")
+            }
+        }
+    }
+    private val stateColumns = buildMap {
+        for (side in listOf("source", "target")) {
+            for ((name, type) in mutableParameters) {
+                val base = "${side}_${name.removeSuffix("[..]")}_after"
+                if (type == Path::class.java) {
+                    put("${base}_exists", "boolean")
+                    put("${base}_bytes[..]", "int[]")
+                } else {
+                    put(base + if (type.isArray) "[..]" else "", toDaikonType(type))
+                    put("${base}_is_result", "boolean")
+                }
+            }
         }
     }
     private val arrayResult = call.returnType.isArray
@@ -109,9 +142,10 @@ abstract class JvmVerificationAdapter(
                     "source_exception" to "java.lang.String",
                     "target_exception" to "java.lang.String",
                 ) +
-                if (arrayResult)
+                (if (arrayResult)
                     mapOf("source_aliases_input" to "boolean", "target_aliases_input" to "boolean")
-                else emptyMap(),
+                else emptyMap()) +
+                stateColumns,
             columns.keys,
             buildMap {
                 for ((name, type) in parameters) {
@@ -145,10 +179,16 @@ abstract class JvmVerificationAdapter(
     protected open fun createArguments(
         input: InputCase,
         types: List<Class<*>>,
+        directory: Path,
     ): kotlin.Array<Any?> =
         call.argumentFields
             .zip(types)
-            .map { (name, type) -> decodeArgument(input.getValue(name), type) }
+            .map { (name, type) ->
+                val value = input.getValue(name)
+                if (type == Path::class.java)
+                    JvmFiles.prepare(directory = directory, name = name, value = value)
+                else decodeArgument(value = value, type = type)
+            }
             .toTypedArray()
 
     /** Recreate independent arguments, including replayed arrays, without a JSON object mapper. */
@@ -157,6 +197,10 @@ abstract class JvmVerificationAdapter(
             require(!type.isPrimitive)
             return null
         }
+        if (type.isEnum)
+            return type.enumConstants.single { (it as Enum<*>).name == value.toString() }
+        if (type == java.nio.file.OpenOption::class.java)
+            return java.nio.file.StandardOpenOption.valueOf(value.toString())
         if (value is Map<*, *> && value["\$field"] is String) {
             val reference = value["\$field"] as String
             return sourceClassLoader
@@ -194,6 +238,7 @@ abstract class JvmVerificationAdapter(
             "java.lang.Double" -> (value as Number).toDouble()
             "char",
             "java.lang.Character" -> value.toString().single()
+            "java.lang.StringBuilder" -> StringBuilder(value.toString())
             else ->
                 value.also {
                     require(type.isInstance(it)) {
@@ -207,6 +252,14 @@ abstract class JvmVerificationAdapter(
         call.argumentFields.associateWith { name ->
             val reference = row.values["${name.removeSuffix("[..]")}_reference"] as? String
             if (!reference.isNullOrEmpty()) mapOf("\$field" to reference)
+            else if (
+                call.parameterTypes[call.argumentFields.indexOf(name)] == Path::class.java &&
+                    row.values[name] != null
+            )
+                mapOf(
+                    "exists" to row.values["${name}_exists"],
+                    "bytes" to (row.values["${name}_bytes[..]"] ?: emptyList<Byte>()),
+                )
             else row.values.getValue(name)
         }
     }
@@ -216,7 +269,11 @@ abstract class JvmVerificationAdapter(
             for ((i, entry) in parameters.withIndex()) {
                 val (name, type) = entry
                 val argument = args[i]
-                put(name, snapshotValue(argument))
+                put(
+                    name,
+                    if (type == Path::class.java) argument?.let { name }
+                    else project(value = argument),
+                )
                 val base = name.removeSuffix("[..]")
                 if (!type.isPrimitive) put("${base}_is_null", argument == null)
                 if (!type.isPrimitive)
@@ -230,8 +287,41 @@ abstract class JvmVerificationAdapter(
                             else -> JavaArray.getLength(argument)
                         },
                     )
+                if (type == Path::class.java) {
+                    put("${name}_exists", (argument as? Path)?.let { Files.exists(it) } ?: false)
+                    put("${name}_bytes[..]", JvmFiles.bytes(value = argument))
+                }
             }
         }
+
+    private fun project(value: Any?): Any? =
+        when {
+            value is Enum<*> -> value.name
+            value is CharSequence -> value.toString()
+            value != null && value.javaClass.isArray ->
+                (0 until JavaArray.getLength(value)).map {
+                    project(value = JavaArray.get(value, it))
+                }
+            else -> snapshotValue(value)
+        }
+
+    private fun observeState(
+        side: String,
+        args: kotlin.Array<Any?>,
+        result: Any?,
+    ): Map<String, Any?> = buildMap {
+        for ((name, type) in mutableParameters) {
+            val argument = args[call.argumentFields.indexOf(name)]
+            val base = "${side}_${name.removeSuffix("[..]")}_after"
+            if (type == Path::class.java) {
+                put("${base}_exists", (argument as? Path)?.let { Files.exists(it) } ?: false)
+                put("${base}_bytes[..]", JvmFiles.bytes(value = argument))
+            } else {
+                put(base + if (type.isArray) "[..]" else "", project(value = argument))
+                put("${base}_is_result", argument != null && argument === result)
+            }
+        }
+    }
 
     private data class InvocationOutcome(val value: Any?, val exceptionClass: String = "")
 
@@ -287,16 +377,26 @@ abstract class JvmVerificationAdapter(
             override fun observe(inputs: List<InputCase>, directory: Path): List<Observation> {
                 coverage?.reset()
                 val rows = inputs.map { input ->
-                    val a = createArguments(input = input, types = source.parameterTypes.toList())
-                    val b = createArguments(input = input, types = target.parameterTypes.toList())
+                    val a =
+                        createArguments(
+                            input = input,
+                            types = source.parameterTypes.toList(),
+                            directory = directory.resolve("source-files"),
+                        )
+                    val b =
+                        createArguments(
+                            input = input,
+                            types = target.parameterTypes.toList(),
+                            directory = directory.resolve("target-files"),
+                        )
                     val features = observeArguments(input = input, args = a)
                     val original = invoke(method = source, arguments = a)
                     val generated = invoke(method = target, arguments = b)
                     val values =
                         features +
                             mapOf(
-                                subject.resultField to snapshotValue(original.value),
-                                subject.targetResultField to snapshotValue(generated.value),
+                                subject.resultField to project(value = original.value),
+                                subject.targetResultField to project(value = generated.value),
                                 subject.exceptionField to original.exceptionClass,
                                 subject.targetExceptionField to generated.exceptionClass,
                             )
@@ -311,12 +411,25 @@ abstract class JvmVerificationAdapter(
                                 "target_aliases_input" to targetAlias,
                             )
                         else emptyMap()
+                    val originalState =
+                        observeState(side = "source", args = a, result = original.value)
+                    val generatedState =
+                        observeState(side = "target", args = b, result = generated.value)
+                    val sameState =
+                        valuesEqual(
+                            a = originalState.mapKeys { it.key.removePrefix("source_") },
+                            b = generatedState.mapKeys { it.key.removePrefix("target_") },
+                        )
                     Observation(
                         matches =
-                            valuesEqual(a = original.value, b = generated.value) &&
+                            valuesEqual(
+                                a = project(value = original.value),
+                                b = project(value = generated.value),
+                            ) &&
                                 original.exceptionClass == generated.exceptionClass &&
-                                (aliases.isEmpty() || sourceAlias == targetAlias),
-                        values = values + aliases,
+                                (aliases.isEmpty() || sourceAlias == targetAlias) &&
+                                sameState,
+                        values = values + aliases + originalState + generatedState,
                     )
                 }
                 coverage?.write(directory)
