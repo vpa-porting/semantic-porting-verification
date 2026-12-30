@@ -21,7 +21,10 @@ class VerificationSessionTest {
     }
 
     /** Models an external execution protocol; the core only receives JSON observations. */
-    private class Adapter(private val differs: Boolean) : VerificationAdapter {
+    private class Adapter(
+        private val differs: Boolean,
+        bindings: Map<String, String> = mapOf("x" to "value"),
+    ) : VerificationAdapter {
         var closed = false
         override val subject =
             VerificationSubject(
@@ -36,7 +39,7 @@ class VerificationSessionTest {
                     "target_exception" to "java.lang.String",
                 ),
                 setOf("x"),
-                mapOf("x" to "value"),
+                bindings,
                 mapOf("sourceLanguage" to "external"),
             )
 
@@ -132,38 +135,68 @@ class VerificationSessionTest {
     }
 
     @Test
-    fun `inference without repair reports differences rather than a successful verification`() {
-        val directory = Files.createTempDirectory("inference-status")
-        val source = directory.resolve("original.lsl").also { Files.writeString(it, "fixture") }
-        val saved = directory.resolve("saved")
-        val adapter = Adapter(differs = true)
-        val rows =
-            adapter.prepare(source).use {
-                it.observe(inputs = listOf(mapOf("x" to 1)), directory = directory)
-            }
-        DaikonTrace(
-                method = adapter.subject.id,
-                columns = adapter.subject.columns,
-                observations = rows,
-            )
-            .write(directory = saved)
-        Files.writeString(saved.resolve("predicates.json"), "[]")
-        val output = directory.resolve("result")
-        val result =
-            VerificationSession(
-                    adapter = adapter,
-                    options =
-                        VerificationOptions(
-                            sourceSpecification = source.toString(),
-                            outputDirectory = output.toString(),
-                            replayDirectory = saved.toString(),
-                            repair = false,
-                        ),
+    fun `inference reports differences and writes review comments even without automatic repair`() {
+        for (repair in listOf(false, true)) {
+            val directory = Files.createTempDirectory("inference-status")
+            val original =
+                """
+                libsl "1.0.0"; library Example version "1";
+                type Example {}
+                automaton Example: Example { fun call(value: int32): int32 { result = value; } }
+                """
+                    .trimIndent()
+            val source = directory.resolve("original.lsl").also { Files.writeString(it, original) }
+            val saved = directory.resolve("saved")
+            val adapter = Adapter(differs = true, bindings = emptyMap())
+            val rows =
+                adapter.prepare(source).use {
+                    it.observe(inputs = listOf(mapOf("x" to 1)), directory = directory)
+                }
+            DaikonTrace(
+                    method = adapter.subject.id,
+                    columns = adapter.subject.columns,
+                    observations = rows,
                 )
-                .run()
-        assertEquals(VerificationStatus.DIFFERENCES_FOUND, result.status)
-        assertEquals(1, result.differencesBefore)
-        assertEquals(null, result.differencesAfter)
-        assertTrue(Files.readString(output.resolve("report.md")).contains("DIFFERENCES_FOUND"))
+                .write(directory = saved)
+            Files.writeString(
+                saved.resolve("predicates.json"),
+                DaikonTrace.jsonText(
+                    value =
+                        listOf(
+                            Predicate(
+                                programPoint = "${adapter.subject.id}.mismatches:::POINT",
+                                condition = Condition(variable = "x", operator = ">=", constant = 1),
+                            )
+                        )
+                ),
+            )
+            val output = directory.resolve("result")
+            val result =
+                VerificationSession(
+                        adapter = adapter,
+                        options =
+                            VerificationOptions(
+                                sourceSpecification = source.toString(),
+                                outputDirectory = output.toString(),
+                                replayDirectory = saved.toString(),
+                                repair = repair,
+                            ),
+                    )
+                    .run()
+            assertEquals(VerificationStatus.DIFFERENCES_FOUND, result.status)
+            assertEquals(1, result.differencesBefore)
+            assertEquals(null, result.differencesAfter)
+            assertEquals(
+                if (repair) RefinementStatus.NO_SEPARATOR else RefinementStatus.DISABLED,
+                result.refinement,
+            )
+            val report = Files.readString(output.resolve("report.md"))
+            assertTrue("DIFFERENCES_FOUND" in report && "annotated.lsl" in report)
+            val annotated = Files.readString(output.resolve("annotated.lsl"))
+            assertTrue("Missing LibSL binding: x" in annotated)
+            assertTrue("not proven causes or accepted contracts" in annotated)
+            assertFalse(Files.exists(output.resolve("refinement/validated.lsl")))
+            assertEquals(original, Files.readString(source))
+        }
     }
 }

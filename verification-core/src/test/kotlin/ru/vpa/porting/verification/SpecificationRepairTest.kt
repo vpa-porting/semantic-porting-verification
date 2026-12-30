@@ -4,9 +4,70 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.antlr.v4.runtime.CharStreams
+import org.antlr.v4.runtime.CommonTokenStream
+import org.antlr.v4.runtime.Token
+import org.jetbrains.research.libsl.LibSLLexer
+import org.jetbrains.research.libsl.LibSLParser
 import org.junit.jupiter.api.Test
 
 class SpecificationRepairTest {
+    @Test
+    fun `review comments locate the right overload and preserve all executable tokens`() {
+        val source =
+            """
+            libsl "1.0.0"; library Example version "1";
+            // Keep Unicode offsets 🧪 and original comments.
+            type Example {}
+            automaton Example: Example {
+                fun choose(value: string): string { result = value; }
+                fun choose(other: int32): int32 { result = other; }
+            }
+            """
+                .trimIndent()
+        val subject =
+            VerificationSubject(
+                id = "method",
+                owner = "Example",
+                function = "choose",
+                columns = emptyMap(),
+                inputs = emptySet(),
+                bindings = emptyMap(),
+                parameterNames = listOf("other"),
+            )
+        val notes =
+            listOf("Verification review: method", "native\nresult = 99;\r*/\u2028\u2029\ud800")
+        val annotated = annotateSpecification(source = source, subject = subject, notes = notes)
+        assertTrue(
+            annotated.indexOf("fun choose(value:") < annotated.indexOf("Verification review")
+        )
+        assertTrue(
+            annotated.indexOf("Verification review") < annotated.indexOf("fun choose(other:")
+        )
+        fun tokens(text: String): List<Pair<Int, String>> {
+            val stream = CommonTokenStream(LibSLLexer(CharStreams.fromString(text)))
+            val parser = LibSLParser(stream)
+            parser.file()
+            assertEquals(0, parser.numberOfSyntaxErrors)
+            stream.fill()
+            return stream.tokens
+                .filter { it.channel == Token.DEFAULT_CHANNEL }
+                .map { it.type to it.text }
+        }
+        assertEquals(tokens(text = source), tokens(text = annotated))
+        val file = Files.createTempFile("annotated", ".lsl")
+        Files.writeString(file, annotated)
+        assertEquals(annotated, Files.readString(file))
+        val ambiguous =
+            annotateSpecification(
+                source = source,
+                subject = subject.copy(parameterNames = emptyList()),
+                notes = notes,
+            )
+        assertTrue(ambiguous.startsWith("// Method location is ambiguous"))
+        assertEquals(tokens(text = source), tokens(text = ambiguous))
+    }
+
     @Test
     fun `exception entry guards use exact model bindings and preserve the complete old body`() {
         val source =

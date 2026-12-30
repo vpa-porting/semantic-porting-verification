@@ -15,6 +15,60 @@ data class SpecificationRepair(
     val conditions: List<Condition> = emptyList(),
 )
 
+private fun nodes(tree: ParseTree): List<ParseTree> =
+    listOf(tree) + (0 until tree.childCount).flatMap { nodes(tree.getChild(it)) }
+
+private fun specificationFunction(
+    source: String,
+    owner: String,
+    function: String,
+    parameterNames: List<String>,
+): LibSLParser.FunctionDeclContext? {
+    val parser = LibSLParser(CommonTokenStream(LibSLLexer(CharStreams.fromString(source))))
+    val file = parser.file()
+    require(parser.numberOfSyntaxErrors == 0) { "Invalid source LibSL" }
+    val automaton =
+        nodes(file).filterIsInstance<LibSLParser.AutomatonDeclContext>().singleOrNull {
+            it.name.text == owner
+        } ?: return null
+    return nodes(automaton).filterIsInstance<LibSLParser.FunctionDeclContext>().singleOrNull {
+        val header = it.functionHeader()
+        header.functionName.text == function &&
+            (parameterNames.isEmpty() ||
+                header.functionDeclArgList()?.parameter()?.map { it.name.text } == parameterNames)
+    }
+}
+
+/** Review copy only: every inserted line is a comment, never an executable contract. */
+fun annotateSpecification(
+    source: String,
+    subject: VerificationSubject,
+    notes: List<String>,
+): String {
+    if (notes.isEmpty()) return source
+    val declaration =
+        specificationFunction(
+            source = source,
+            owner = subject.owner,
+            function = subject.function,
+            parameterNames = subject.parameterNames,
+        )
+    val start = declaration?.let { source.offsetByCodePoints(0, it.start.startIndex) } ?: 0
+    val indent = " ".repeat(declaration?.start?.charPositionInLine ?: 0)
+    val lines =
+        if (declaration == null)
+            listOf("Method location is ambiguous or absent: ${subject.id}.") + notes
+        else notes
+    val comment =
+        lines.joinToString(separator = "\n$indent", postfix = "\n$indent") {
+            "// " +
+                it.replace(Regex("[\\r\\n\\u2028\\u2029\\uD800-\\uDFFF]")) { match ->
+                    "\\u%04x".format(match.value.single().code)
+                }
+        }
+    return source.substring(0, start) + comment + source.substring(start)
+}
+
 /**
  * Grammar-bounded repair: reuse result expressions and observable literals, never invent library
  * calls.
@@ -35,8 +89,6 @@ fun generateSpecificationRepairs(
     parameterNames: List<String> = emptyList(),
     exceptionActions: Map<String, List<String>> = emptyMap(),
 ): List<SpecificationRepair> {
-    fun nodes(tree: ParseTree): List<ParseTree> =
-        listOf(tree) + (0 until tree.childCount).flatMap { nodes(tree.getChild(it)) }
     // ANTLR uses Unicode code-point offsets; Kotlin String ranges use UTF-16 offsets.
     fun offset(index: Int) = source.offsetByCodePoints(0, index)
     fun literal(value: Any?): String? =
@@ -55,21 +107,13 @@ fun generateSpecificationRepairs(
         }
     require(conditions.isNotEmpty() && limit > 0)
     val guard = conditions.joinToString(" && ") { it.toLibslExpression(bindings) }
-    val parser = LibSLParser(CommonTokenStream(LibSLLexer(CharStreams.fromString(source))))
-    val file = parser.file()
-    require(parser.numberOfSyntaxErrors == 0) { "Invalid source LibSL" }
-    val automaton =
-        nodes(file).filterIsInstance<LibSLParser.AutomatonDeclContext>().single {
-            it.name.text == owner
-        }
     val declaration =
-        nodes(automaton).filterIsInstance<LibSLParser.FunctionDeclContext>().singleOrNull {
-            val header = it.functionHeader()
-            header.functionName.text == function &&
-                (parameterNames.isEmpty() ||
-                    header.functionDeclArgList()?.parameter()?.map { it.name.text } ==
-                        parameterNames)
-        } ?: return emptyList()
+        specificationFunction(
+            source = source,
+            owner = owner,
+            function = function,
+            parameterNames = parameterNames,
+        ) ?: return emptyList()
     val statements = nodes(declaration).filterIsInstance<LibSLParser.FunctionBodyStatementContext>()
     val parameters =
         declaration.functionHeader().functionDeclArgList()?.parameter().orEmpty().associate {

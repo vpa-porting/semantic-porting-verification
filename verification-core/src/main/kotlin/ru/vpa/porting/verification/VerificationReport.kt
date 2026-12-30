@@ -114,6 +114,14 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
                 }
             }
             appendLine("\n## 4. Complete source specification and validation\n")
+            val annotated = directory.resolve("annotated.lsl")
+            if (Files.exists(annotated)) {
+                appendLine(
+                    "Source copy with method-local review comments. These hypotheses do not modify behavior or establish a successful refinement.\n"
+                )
+                link(annotated)
+                appendLine()
+            }
             val repair = directory.resolve("refinement")
             if (Files.exists(repair.resolve("refinement.json"))) {
                 val result = DaikonTrace.readObject(repair.resolve("refinement.json"))

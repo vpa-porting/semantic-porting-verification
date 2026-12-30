@@ -174,6 +174,19 @@ internal class VerificationExecution(
 
     fun writeReport() = writeVerificationReport(directory = root, daikon = analysisDirectory)
 
+    fun writeSpecificationNotes(rows: List<Observation>, predicates: List<Predicate>) {
+        val notes = specificationNotes(subject = subject, predicates = predicates, rows = rows)
+        if (notes.isNotEmpty())
+            Files.writeString(
+                root.resolve("annotated.lsl"),
+                annotateSpecification(
+                    source = Files.readString(original),
+                    subject = subject,
+                    notes = notes,
+                ),
+            )
+    }
+
     override fun close() {
         try {
             programs.asReversed().forEach { it.close() }

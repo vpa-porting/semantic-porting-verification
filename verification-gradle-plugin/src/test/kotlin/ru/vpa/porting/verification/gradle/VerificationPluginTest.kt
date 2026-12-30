@@ -32,7 +32,9 @@ class VerificationPluginTest {
                     .trimIndent()
             )
         directory.resolve("corpus/specs").mkdirs()
-        directory.resolve("corpus/specs/source.lsl").writeText("fixture")
+        directory
+            .resolve("corpus/specs/source.lsl")
+            .writeText("libsl \"1.0.0\"; library Fixture version \"1\";")
         directory.resolve("src/test/java").mkdirs()
         directory
             .resolve("src/test/java/Broken.java")
@@ -234,6 +236,7 @@ class VerificationPluginTest {
             DaikonTrace.readObject(resultDirectory.resolve("result.json").toPath())["status"],
         )
         assertTrue(resultDirectory.resolve("learn/predicates.json").isFile)
+        assertTrue(resultDirectory.resolve("annotated.lsl").isFile)
         assertFalse(resultDirectory.resolve("failure.json").exists())
     }
 }

@@ -77,12 +77,13 @@ class VerificationSession(
                         candidates = candidates,
                         rows = checked,
                     )
+                val allRows = rows + checked
+                execution.writeSpecificationNotes(rows = allRows, predicates = predicates)
                 // 6. TODO: SEPARATE SMT PREDICATE VERIFICATION BEFORE REFINEMENT.
                 // Build formulas in the selected semantic-action context; check reachability,
                 // redundancy and action preconditions; obtain distinguishing witnesses.
                 // Save SAT/UNSAT/UNKNOWN, formulas and witnesses; never equate model SAT with
                 // truth about the original black box. The migration-plan check is not this step.
-                val allRows = rows + checked
                 if (!options.repair && options.candidateSpecification == null)
                     return@use execution.finish(before = allRows)
                 val refinement = SpecificationRefinement(execution = execution)

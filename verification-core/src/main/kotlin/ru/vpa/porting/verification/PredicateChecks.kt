@@ -125,6 +125,97 @@ fun evaluateConditions(conditions: List<Condition>, rows: List<Observation>): As
     return Assessment(conditions, differences, matches, unknownDifferences, unknownMatches)
 }
 
+/** Compact review hints. Association with differences is not proof of an incorrect contract. */
+fun specificationNotes(
+    subject: VerificationSubject,
+    predicates: List<Predicate>,
+    rows: List<Observation>,
+): List<String> {
+    val differences = rows.count { !it.matches }
+    if (differences == 0) return emptyList()
+    val matches = rows.size - differences
+    val assessments =
+        assessConditions(
+                candidates =
+                    generateCandidateConditions(
+                            predicates = predicates,
+                            method = subject.id,
+                            inputs = subject.inputs,
+                        )
+                        .filter { it.size == 1 },
+                rows = rows,
+            )
+            .distinctBy {
+                it.conditions.single().let { condition ->
+                    condition.variable to condition.otherVariable
+                }
+            }
+    return buildList {
+        add("Verification review: ${subject.id}; $differences/${rows.size} observed differences.")
+        add(
+            "Empirical hypotheses, not proven causes or accepted contracts. Method behavior is unchanged."
+        )
+        val unmapped =
+            rows
+                .filter { !it.matches }
+                .mapNotNull { it.values[subject.exceptionField] as? String }
+                .filter { it.isNotEmpty() && subject.exceptionActions[it].isNullOrEmpty() }
+                .distinct()
+        for (exception in unmapped.take(3)) add(
+            "Missing exact terminal-action binding for source exception: $exception. Review the source/target models."
+        )
+        rows
+            .filter { !it.matches }
+            .map { it.values[subject.exceptionField] to it.values[subject.targetExceptionField] }
+            .filter { (source, target) -> source is String && target is String && source != target }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .take(3)
+            .forEach { (pair, count) ->
+                add(
+                    "Observed exception outcomes: source=${pair.first.toString().ifEmpty { "normal return" }}; target=${pair.second.toString().ifEmpty { "normal return" }} ($count differences)."
+                )
+            }
+        for (assessment in assessments.take(5)) {
+            val condition = assessment.conditions.single()
+            val fields = listOfNotNull(condition.variable, condition.otherVariable)
+            val missing = fields.filter { it !in subject.bindings }
+            val expression =
+                "${condition.variable} ${condition.operator} ${condition.otherVariable ?: DaikonTrace.jsonText(value = condition.constant)}"
+            val reason =
+                if (missing.isNotEmpty())
+                    "Missing LibSL binding: ${missing.joinToString()}; relate observations to modeled values or semantic actions."
+                else
+                    "Review additional conditions and the semantic-action composition before insertion."
+            add(
+                "Hypothesis: $expression; covers ${assessment.differences}/$differences differences, ${assessment.matches}/$matches matches; unknown on ${assessment.unknownDifferences + assessment.unknownMatches} inputs. $reason"
+            )
+        }
+        predicates
+            .filter {
+                it.programPoint == "${subject.id}.mismatches:::POINT" &&
+                    it.condition == null &&
+                    it.worthPrinting == true &&
+                    it.justified != false &&
+                    it.variables.any { variable -> variable.name in subject.inputs } &&
+                    it.variables.map { variable -> variable.name }.distinct().size ==
+                        it.variables.size
+            }
+            .distinctBy { it.display }
+            .take(2)
+            .forEach {
+                add(
+                    "Unconverted Daikon hypothesis: ${it.display}. ${it.todo ?: "Needs a structured representation and modeled semantics."}"
+                )
+            }
+        add(
+            "Automatic insertion requires explicit LibSL bindings; raw predicates and evidence remain in the verification report."
+        )
+    }
+}
+
 /**
  * Only pre-state conditions from the difference cohort; try atoms and pairs within a small budget.
  */
@@ -172,19 +263,7 @@ fun writeAssessments(
     rows: List<Observation>,
     metadata: Map<String, Any> = emptyMap(),
 ) {
-    val results =
-        candidates
-            .map { evaluateConditions(conditions = it, rows = rows) }
-            .filter {
-                val matches = rows.count { row -> row.matches }
-                it.differences > 0 && (matches == 0 || it.matches < matches)
-            }
-            .sortedWith(
-                compareBy<Assessment> { it.unknownDifferences + it.unknownMatches }
-                    .thenBy { it.matches }
-                    .thenByDescending { it.differences }
-                    .thenBy { it.conditions.size }
-            )
+    val results = assessConditions(candidates = candidates, rows = rows)
     val report =
         metadata +
             mapOf(
@@ -212,4 +291,20 @@ fun writeAssessments(
             }
         },
     )
+}
+
+private fun assessConditions(
+    candidates: List<List<Condition>>,
+    rows: List<Observation>,
+): List<Assessment> {
+    val matches = rows.count { it.matches }
+    return candidates
+        .map { evaluateConditions(conditions = it, rows = rows) }
+        .filter { it.differences > 0 && (matches == 0 || it.matches < matches) }
+        .sortedWith(
+            compareBy<Assessment> { it.unknownDifferences + it.unknownMatches }
+                .thenBy { it.matches }
+                .thenByDescending { it.differences }
+                .thenBy { it.conditions.size }
+        )
 }

@@ -10,6 +10,78 @@ class PredicateChecksTest {
     private val nonNull = Condition("input_is_null", "==", false)
 
     @Test
+    fun `review notes retain unbound hypotheses with observed coverage and model gaps`() {
+        val subject =
+            VerificationSubject(
+                id = "method",
+                owner = "Example",
+                function = "call",
+                columns = mapOf("len" to "int", "peer" to "int"),
+                inputs = setOf("len", "peer"),
+                bindings = emptyMap(),
+            )
+        val predicates =
+            listOf(
+                Predicate(
+                    programPoint = "method.mismatches:::POINT",
+                    condition = Condition(variable = "len", operator = ">=", constant = 1),
+                ),
+                Predicate(
+                    programPoint = "method.mismatches:::POINT",
+                    condition = Condition(variable = "peer", operator = ">", otherVariable = "len"),
+                ),
+                Predicate(
+                    programPoint = "method.mismatches:::POINT",
+                    display = "peer == len**2",
+                    variables =
+                        listOf(PredicateVariable("peer", "int"), PredicateVariable("len", "int")),
+                    worthPrinting = true,
+                    justified = true,
+                    todo = "TODO: modeled relation",
+                ),
+                Predicate(
+                    programPoint = "method.matches:::POINT",
+                    condition = Condition(variable = "len", operator = "==", constant = 0),
+                ),
+            )
+        val rows =
+            listOf(1, 2, 0, null).map { value ->
+                val matches = value == null || value == 0
+                Observation(
+                    matches = matches,
+                    values =
+                        mapOf(
+                            "len" to value,
+                            "peer" to value?.let { if (it == 0) 0 else it + 1 },
+                            "source_exception" to if (matches) "" else "example.SourceFailure",
+                            "target_exception" to if (matches) "" else "example.TargetFailure",
+                        ),
+                )
+            }
+        val notes =
+            specificationNotes(subject = subject, predicates = predicates, rows = rows)
+                .joinToString("\n")
+        assertTrue(
+            "Hypothesis: len >= 1; covers 2/2 differences, 0/2 matches; unknown on 1 inputs" in
+                notes
+        )
+        assertTrue("Missing LibSL binding: len" in notes)
+        assertTrue("Missing LibSL binding: peer, len" in notes)
+        assertTrue("example.SourceFailure" in notes && "example.TargetFailure" in notes)
+        assertTrue("Unconverted Daikon hypothesis: peer == len**2" in notes)
+        assertTrue("not proven causes or accepted contracts" in notes)
+        assertTrue("Hypothesis: len == 0" !in notes)
+        assertTrue(
+            specificationNotes(
+                    subject = subject,
+                    predicates = predicates,
+                    rows = rows.filter { it.matches },
+                )
+                .isEmpty()
+        )
+    }
+
+    @Test
     fun `integer ranges include their exact boundaries and missing values remain unknown`() {
         val condition = Condition(variable = "x", operator = "between", constant = listOf(0, 63))
         for (value in listOf(-1, 0, 1, 63, 64)) assertEquals(
