@@ -103,7 +103,7 @@ class VerificationPluginTest {
         """
                     .trimIndent()
             )
-        fun verify(arguments: List<String>) =
+        fun verify(arguments: List<String>, fails: Boolean = false) =
             GradleRunner.create()
                 .withProjectDir(directory)
                 .withArguments(
@@ -115,7 +115,7 @@ class VerificationPluginTest {
                         "-PverificationRepository=$repository",
                     ) + arguments
                 )
-                .build()
+                .let { if (fails) it.buildAndFail() else it.build() }
         val result = verify(arguments = listOf("--offline"))
         assertTrue(result.output.contains(":verifySample"), result.output)
         assertFalse(result.output.contains(":compileTestJava"), result.output)
@@ -177,7 +177,7 @@ class VerificationPluginTest {
                     type = List::class.java,
                 )
                 .map { it as Map<*, *> }
-        assertTrue(methods.size == 2 && methods.all { it["status"] == "passed" })
+        assertTrue(methods.size == 2 && methods.all { it["status"] == "PASSED" })
         assertTrue(directory.resolve("build/batch/sample/1-copyOf/report.md").isFile)
         assertTrue(directory.resolve("build/batch/sample/2-copyOf/report.md").isFile)
         verify(
@@ -198,5 +198,38 @@ class VerificationPluginTest {
                         as Number)
                     .toInt(),
         )
+        val backendFile = backend.resolve("ExampleBackend.java")
+        backendFile.writeText(
+            backendFile
+                .readText()
+                .replace(
+                    "return new JvmMigrationResult",
+                    """
+                    var api = output.resolve("Api.java");
+                    Files.writeString(api, Files.readString(api).replace("return java.util.Arrays.copyOf(data, size);", "return null;"));
+                    return new JvmMigrationResult
+                    """
+                        .trimIndent(),
+                )
+        )
+        verify(
+            arguments =
+                listOf(
+                    "--offline",
+                    "-Pverification.mode=infer",
+                    "-Pverification.repair=false",
+                    "-Pverification.cases=100",
+                    "-PdaikonJar=$jar",
+                    "-Pverification.output=build/differences",
+                ),
+            fails = true,
+        )
+        val resultDirectory = directory.resolve("build/differences/sample")
+        assertEquals(
+            "DIFFERENCES_FOUND",
+            DaikonTrace.readObject(resultDirectory.resolve("result.json").toPath())["status"],
+        )
+        assertTrue(resultDirectory.resolve("learn/predicates.json").isFile)
+        assertFalse(resultDirectory.resolve("failure.json").exists())
     }
 }

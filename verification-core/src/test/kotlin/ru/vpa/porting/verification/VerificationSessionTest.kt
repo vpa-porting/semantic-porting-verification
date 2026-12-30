@@ -4,7 +4,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -62,7 +61,7 @@ class VerificationSessionTest {
 
                 override fun observe(inputs: List<InputCase>, directory: Path) =
                     inputs.map { values ->
-                        val x = values.getValue("x") as Int
+                        val x = (values.getValue("x") as Number).toInt()
                         Observation(
                             !differs,
                             values +
@@ -113,7 +112,7 @@ class VerificationSessionTest {
             directory.resolve("original.lsl").also { Files.writeString(it, "original") }
         val adapter = Adapter(differs = true)
         val output = directory.resolve("result")
-        assertFailsWith<IllegalStateException> {
+        val result =
             VerificationSession(
                     adapter = adapter,
                     options =
@@ -124,10 +123,47 @@ class VerificationSessionTest {
                         ),
                 )
                 .run()
-        }
+        assertEquals(VerificationStatus.DIFFERENCES_FOUND, result.status)
         assertEquals(2, Files.readAllLines(output.resolve("differential/differences.jsonl")).size)
-        assertTrue(Files.readString(output.resolve("report.md")).contains("failure.json"))
+        assertTrue(Files.readString(output.resolve("report.md")).contains("DIFFERENCES_FOUND"))
+        assertFalse(Files.exists(output.resolve("failure.json")))
         assertFalse(Files.exists(output.resolve("refinement/validated.lsl")))
         assertTrue(adapter.closed)
+    }
+
+    @Test
+    fun `inference without repair reports differences rather than a successful verification`() {
+        val directory = Files.createTempDirectory("inference-status")
+        val source = directory.resolve("original.lsl").also { Files.writeString(it, "fixture") }
+        val saved = directory.resolve("saved")
+        val adapter = Adapter(differs = true)
+        val rows =
+            adapter.prepare(source).use {
+                it.observe(inputs = listOf(mapOf("x" to 1)), directory = directory)
+            }
+        DaikonTrace(
+                method = adapter.subject.id,
+                columns = adapter.subject.columns,
+                observations = rows,
+            )
+            .write(directory = saved)
+        Files.writeString(saved.resolve("predicates.json"), "[]")
+        val output = directory.resolve("result")
+        val result =
+            VerificationSession(
+                    adapter = adapter,
+                    options =
+                        VerificationOptions(
+                            sourceSpecification = source.toString(),
+                            outputDirectory = output.toString(),
+                            replayDirectory = saved.toString(),
+                            repair = false,
+                        ),
+                )
+                .run()
+        assertEquals(VerificationStatus.DIFFERENCES_FOUND, result.status)
+        assertEquals(1, result.differencesBefore)
+        assertEquals(null, result.differencesAfter)
+        assertTrue(Files.readString(output.resolve("report.md")).contains("DIFFERENCES_FOUND"))
     }
 }

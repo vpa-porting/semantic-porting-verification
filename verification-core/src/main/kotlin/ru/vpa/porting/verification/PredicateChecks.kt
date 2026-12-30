@@ -37,6 +37,17 @@ data class Condition(
         val a = values[variable] ?: return null
         val b = if (otherVariable == null) constant else values[otherVariable]
         if (b == null) return null
+        if (operator == "between") {
+            val bounds = b as? List<*> ?: return null
+            if (bounds.size != 2) return null
+            val lower = copy(operator = ">=", constant = bounds[0]).test(values = values)
+            val upper = copy(operator = "<=", constant = bounds[1]).test(values = values)
+            return when {
+                lower == false || upper == false -> false
+                lower == null || upper == null -> null
+                else -> true
+            }
+        }
         if (operator == "in") return (b as? List<*>)?.any { valuesEqual(a, it) }
         if (a is Number && b is Number) {
             val comparison =
@@ -63,6 +74,11 @@ data class Condition(
 
     fun toLibslExpression(bindings: Map<String, String>): String {
         val left = bindings[variable] ?: error("No LibSL binding for $variable")
+        if (operator == "between") {
+            val bounds = constant as List<*>
+            require(bounds.size == 2)
+            return "(${copy(operator = ">=", constant = bounds[0]).toLibslExpression(bindings)} && ${copy(operator = "<=", constant = bounds[1]).toLibslExpression(bindings)})"
+        }
         if (operator == "in") {
             val values = constant as List<*>
             require(values.isNotEmpty())
@@ -128,7 +144,9 @@ fun generateCandidateConditions(
             .filter { it.programPoint == "$method.mismatches:::POINT" }
             .mapNotNull { it.condition }
             .filter {
-                it.variable in inputs && (it.otherVariable == null || it.otherVariable in inputs)
+                it.variable in inputs &&
+                    (it.otherVariable == null || it.otherVariable in inputs) &&
+                    it.variable != it.otherVariable
             }
             .distinctBy {
                 listOf(
@@ -154,13 +172,25 @@ fun writeAssessments(
     rows: List<Observation>,
     metadata: Map<String, Any> = emptyMap(),
 ) {
-    val results = candidates.map { evaluateConditions(it, rows) }
+    val results =
+        candidates
+            .map { evaluateConditions(conditions = it, rows = rows) }
+            .filter {
+                val matches = rows.count { row -> row.matches }
+                it.differences > 0 && (matches == 0 || it.matches < matches)
+            }
+            .sortedWith(
+                compareBy<Assessment> { it.unknownDifferences + it.unknownMatches }
+                    .thenBy { it.matches }
+                    .thenByDescending { it.differences }
+                    .thenBy { it.conditions.size }
+            )
     val report =
         metadata +
             mapOf(
                 "total" to rows.size,
                 "differences" to rows.count { !it.matches },
-                "candidateCount" to candidates.size,
+                "candidateCount" to results.size,
                 "assessments" to results,
             )
     Files.writeString(directory.resolve("evaluation.json"), DaikonTrace.jsonText(report))
@@ -174,7 +204,7 @@ fun writeAssessments(
             for (result in results) {
                 val label =
                     result.conditions.joinToString(" && ") {
-                        "${it.variable} ${it.operator} ${it.constant}"
+                        "${it.variable} ${it.operator} ${it.otherVariable ?: it.constant}"
                     }
                 appendLine(
                     "$label | ${result.differences} | ${result.matches} | ${result.unknownDifferences} | ${result.unknownMatches}"

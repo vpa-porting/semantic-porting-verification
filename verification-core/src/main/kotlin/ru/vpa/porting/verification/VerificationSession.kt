@@ -8,12 +8,12 @@ class VerificationSession(
     private val adapter: VerificationAdapter,
     private val options: VerificationOptions,
 ) {
-    fun run() {
+    fun run(): VerificationResult {
         // 1. Load the source/target models through the platform adapter.
         adapter.loadSpecifications(specification = Path.of(options.sourceSpecification))
         val execution = VerificationExecution(adapter = adapter, options = options)
         execution.start()
-        execution.use {
+        return execution.use {
             try {
                 val specification =
                     options.suppliedSpecification?.let(Path::of) ?: execution.original
@@ -40,10 +40,11 @@ class VerificationSession(
                 val (matches, mismatches) = rows.partition { it.matches }
                 println("Observed inputs: ${matches.size} match, ${mismatches.size} differ")
                 if (options.mode == "differential" || options.suppliedSpecification != null) {
-                    check(mismatches.isEmpty()) {
-                        "Differential results differ; see ${execution.root.resolve("differential/differences.jsonl")}"
-                    }
-                    return
+                    return@use execution.finish(
+                        before = rows,
+                        refinement =
+                            if (options.suppliedSpecification == null) "disabled" else "supplied",
+                    )
                 }
                 require(options.mode == "infer") { "Unsupported mode: ${options.mode}" }
                 // 5. Pass labeled observations to Daikon, obtain and assess its predicates.
@@ -80,13 +81,27 @@ class VerificationSession(
                 // redundancy and action preconditions; obtain distinguishing witnesses.
                 // Save SAT/UNSAT/UNKNOWN, formulas and witnesses; never equate model SAT with
                 // truth about the original black box. The migration-plan check is not this step.
-                if (!options.repair) return
-                val refinement = SpecificationRefinement(execution = execution)
                 val allRows = rows + checked
+                if (!options.repair && options.candidateSpecification == null)
+                    return@use execution.finish(before = allRows)
+                val refinement = SpecificationRefinement(execution = execution)
                 // 7. Generate complete candidate specifications from the inferred predicates.
-                val proposal = refinement.generate(before = allRows, predicates = predicates)
+                val proposal =
+                    refinement.generate(before = allRows, predicates = predicates)
+                        ?: return@use execution.finish(before = allRows, refinement = "not_found")
                 // 8. Replan, compile and differentially validate saved and held-out inputs.
-                refinement.verify(baseline = program, before = allRows, proposal = proposal)
+                val after =
+                    refinement.verify(baseline = program, before = allRows, proposal = proposal)
+                execution.finish(
+                    before = allRows,
+                    after = after?.rows,
+                    refinement =
+                        when {
+                            after == null -> "not_found"
+                            !after.validated -> "failed"
+                            else -> "validated"
+                        },
+                )
             } catch (error: Throwable) {
                 execution.recordFailure(error = error)
                 throw error
@@ -161,7 +176,10 @@ class VerificationSession(
             val adapter =
                 type.getConstructor(VerificationOptions::class.java).newInstance(options)
                     as VerificationAdapter
-            VerificationSession(adapter = adapter, options = options).run()
+            val result = VerificationSession(adapter = adapter, options = options).run()
+            check(result.status == VerificationStatus.PASSED) {
+                "${result.status}; see ${options.outputDirectory}/report.md"
+            }
         }
     }
 }

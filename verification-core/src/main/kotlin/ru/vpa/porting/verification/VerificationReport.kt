@@ -26,7 +26,14 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
                 appendLine("- [${relative(file)}](${relative(file)})")
             }
             appendLine("# Specification verification\n")
-            for (name in listOf("session.json", "method.json", "failure.json")) {
+            val resultFile = directory.resolve("result.json")
+            if (Files.exists(resultFile)) {
+                val result = DaikonTrace.readObject(file = resultFile)
+                appendLine(
+                    "Result: **${result["status"]}**. Differences before: ${result["differencesBefore"]}; after: ${result["differencesAfter"] ?: "not checked"}. Refinement: ${result["refinement"]}.\n"
+                )
+            }
+            for (name in listOf("result.json", "session.json", "method.json", "failure.json")) {
                 val file = directory.resolve(name)
                 if (Files.exists(file)) link(file)
             }
@@ -93,11 +100,18 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
                     "\nStructured conditions: ${predicates.size - unsupported.size}/${predicates.size} observed invariant instances."
                 )
                 appendLine(
-                    "Unconverted predicates remain in predicates.json with explicit TODO reasons; predicate-support.json inventories every concrete invariant class in the selected jar."
+                    "${unsupported.size} unconverted instances are retained in the raw export. They are not used as specification guards. Class-by-class limitations are in predicate-support.json."
                 )
-                for ((kind, rows) in unsupported.groupBy { it.kind }.toSortedMap()) appendLine(
-                    "- TODO `$kind`: ${rows.size} instances; ${rows.first().todo}"
-                )
+                val assessment = daikon.resolve("evaluation.txt")
+                if (Files.exists(assessment)) {
+                    appendLine(
+                        "\nInput conditions associated with differences (observed correlations, not proven causes):\n"
+                    )
+                    link(daikon.resolve("evaluation.json"))
+                    appendLine("```text")
+                    Files.readAllLines(assessment).take(7).forEach { appendLine(it) }
+                    appendLine("```")
+                }
             }
             appendLine("\n## 4. Complete source specification and validation\n")
             val repair = directory.resolve("refinement")
@@ -124,7 +138,7 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
                 appendLine("```text\n${Files.readString(repair.resolve("refinement.txt"))}```")
             } else
                 appendLine(
-                    "No completed specification refinement. Differential-only checks and checks with repair disabled do not synthesize a specification; execution failures are recorded in failure.json."
+                    "No updated specification was validated. See the result above; disabled refinement and execution errors do not establish equivalence."
                 )
         },
     )

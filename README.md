@@ -20,7 +20,7 @@ Keep gradlePluginPortal(), mavenCentral() and maven("https://jitpack.io") there 
 In build.gradle.kts:
 
 ```kotlin
-plugins { id("ru.vpa.porting.verification") version "0.7.0-SNAPSHOT" }
+plugins { id("ru.vpa.porting.verification") version "0.8.0-SNAPSHOT" }
 
 verification {
     backendClass.set("example.JavaMigrationBackend")
@@ -70,6 +70,7 @@ The library derives observations, null/length features, result/exception fields 
 ./gradlew verifyLeft -Pverification.repair=false        # observe and infer only
 ./gradlew verifyLeft -Pverification.replay=/path/to/validation
 ./gradlew verifyLeft -Pverification.sourceSpec=/path/to/validated.lsl
+./gradlew verifyLeft -Pverification.candidateSpec=/path/to/updated.lsl
 ./gradlew verifyMigbase64 -Pverification.mode=differential
 ./gradlew verifyMigbase64 -Pverification.mode=differential '-Pverification.function=decode(char[])'
 ```
@@ -77,6 +78,10 @@ The library derives observations, null/length features, result/exception fields 
 The plugin resolves the official Daikon 5.9.2 distribution through an isolated `verificationDaikon` Gradle configuration and extracts its JAR into Gradle's cache. The first inference run downloads the versioned ZIP (about 100 MB); subsequent runs reuse the cache. Differential-only and replay runs do not resolve this dependency. Daikon runs in a separate process and is not added to the application or verification runtime classpath. To use a local JAR instead, set `verification.daikonJar` or pass `-PdaikonJar=/path/to/daikon.jar`; no automatic download occurs with an override.
 
 `verification.seed`, `verification.cases`, `verification.output`, `verification.coverage`, `verification.mode` and the optional `verification.function` selector override settings. The execution budget applies to each method. To replay a batch method's saved observations, select its full overload signature and pass that method's phase directory; its observation ID stays the same in batch and selected runs. Use a fresh output directory per run. The JVM defaults to Java 21, configurable with `javaVersion`. The verifier compiles `main` and its own `verification` source set. It neither compiles nor executes existing tests; ordinary test/fuzz tasks do not run the verifier.
+
+`result.json` and the report headline distinguish `PASSED`, `DIFFERENCES_FOUND` and `ERROR`. Successful Daikon execution alone does not mean verification passed. With repair disabled, remaining differences still make the CLI/Gradle task fail after saving the analysis. The language-neutral `VerificationSession.run()` returns the typed result; technical errors throw. Corpus summaries use the same result.
+
+For a generated or supplied candidate, saved observations are replayed first. A held-out baseline dataset then checks the candidate without influencing selection. Finally, the complete `candidate.lsl` is migrated/compiled again and the rebuilt candidate receives its own fresh Jazzer run under `refinement/differential`; all earlier inputs are excluded. Only success in every stage exports `validated.lsl`. A failed final run is retained and never triggers selection of another candidate. `verification.sourceSpec` directly tests an externally updated specification; `verification.candidateSpec` tests it against the baseline through refinement even when automatic repair is disabled.
 
 For another language/platform, implement `VerificationAdapter` / `VerificationProgram` in the core and call `VerificationSession.run()`. The corpus DSL above is the ready-made JVM integration. The JVM corpus adapter requires `framework = "jazzer"` (the default). For other platforms, `VerificationProgram.test` integrates the chosen generation/execution engine and `observe` replays explicit inputs. The built-in `testMethod` is differential comparison.
 
@@ -99,9 +104,11 @@ In infer mode, `DaikonTrace.write` exports labeled matches/mismatches and `runDa
 
 `report.md` links all differing inputs and both outcomes, coverage, exact Daikon inputs/commands, native predicates and full original/candidate/validated .lsl files. No patch is generated. Reports are finalized on failure as well.
 
-All native invariant instances are exported. The single `DaikonPredicateCatalog.java` resource explicitly lists every concrete Daikon 5.9.2 invariant class: each of the 13 supported entries delegates to its implementation in that class; each of the 261 unsupported entries has its own TODO. The exporter and support report use this catalog as their source of truth. The native test compares catalog entries with the complete supplied jar to detect added/removed classes. An unknown runtime class is still exported with an uncatalogued TODO. `predicate-support.json` inventories every concrete invariant class in the configured jar: Daikon 5.9.2 has 274 classes, 13 structured conversions and 261 explicit TODOs. Unsupported instances retain a reason. Floating-point tolerance, quantified sequences, arithmetic/composed predicates and unsupported representations are not silently accepted. LibSL loops are never invented.
+All native invariant instances are exported. `DaikonPredicateCatalog.java` explicitly lists every concrete Daikon 5.9.2 invariant class: 21 supported entries and 253 unsupported entries with individual TODOs. The native test compares the catalog with the supplied JAR. Newly covered properties are positive integers, scalar equality/range suppressors (including 0..63), and boolean NonZero. Exact range boundaries and boolean conversions are checked against the real Daikon API. Unsupported floating-point, sequence and arithmetic semantics remain visible; LibSL loops are never invented.
 
-Current repair tries input atoms/pairs and at most 16 guarded edits before semantic-action statement tails. It reuses literals, matching inputs or existing expressions. Selection uses saved cases; a disjoint dataset is evaluated once after selection. Finite agreement and an accepted SMT migration plan are evidence relative to observations/models, not a proof against a black box. Held-out inputs are generated in a separate Jazzer process/corpus with another seed and exclude all saved inputs; finite agreement remains bounded evidence.
+The main report summarizes unconverted properties in one sentence and links the full `predicates.json` and `predicate-support.json`. `evaluation.json` / `evaluation.txt` list structured input conditions associated with differences, assessed on actual observations; self-comparisons and conditions covering all matching observations are removed from this view. The raw export remains unchanged in scope. Conditions are correlations, not demonstrated causes or automatically accepted contracts.
+
+Current repair tries input atoms/pairs and at most 16 guarded edits before semantic-action statement tails. It reuses literals, matching inputs or existing expressions. Overloads are narrowed by modeled parameter names; ambiguity yields no repair rather than editing an arbitrary declaration. Exception/state synthesis and larger rule compositions remain unsupported. Selection uses saved cases, followed by held-out replay and the independent final differential run. Finite agreement and an accepted SMT migration plan are evidence relative to observations/models, not a proof against a black box.
 
 ## Required next-release work
 

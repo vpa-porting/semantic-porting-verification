@@ -237,20 +237,20 @@ final class DaikonPredicateCatalog {
         pending("daikon.inv.unary.scalar.NonZeroFloat", "TODO: preserve Daikon floating-point tolerance, NaN and signed-zero semantics"),
         pending("daikon.inv.unary.scalar.OneOfFloat", "TODO: preserve Daikon floating-point tolerance, NaN and signed-zero semantics"),
         implemented("daikon.inv.unary.scalar.OneOfScalar", invariant -> oneOfScalar((OneOfScalar) invariant)),
-        pending("daikon.inv.unary.scalar.Positive", "TODO: exact structured conversion and tests for daikon.inv.unary.scalar.Positive"),
+        implemented("daikon.inv.unary.scalar.Positive", invariant -> scalar(invariant, ">", 0L)),
         pending("daikon.inv.unary.scalar.RangeFloat$EqualMinusOne", "TODO: preserve Daikon floating-point tolerance, NaN and signed-zero semantics"),
         pending("daikon.inv.unary.scalar.RangeFloat$EqualOne", "TODO: preserve Daikon floating-point tolerance, NaN and signed-zero semantics"),
         pending("daikon.inv.unary.scalar.RangeFloat$EqualZero", "TODO: preserve Daikon floating-point tolerance, NaN and signed-zero semantics"),
         pending("daikon.inv.unary.scalar.RangeFloat$GreaterEqual64", "TODO: preserve Daikon floating-point tolerance, NaN and signed-zero semantics"),
         pending("daikon.inv.unary.scalar.RangeFloat$GreaterEqualZero", "TODO: preserve Daikon floating-point tolerance, NaN and signed-zero semantics"),
-        pending("daikon.inv.unary.scalar.RangeInt$BooleanVal", "TODO: exact structured conversion and tests for daikon.inv.unary.scalar.RangeInt$BooleanVal"),
-        pending("daikon.inv.unary.scalar.RangeInt$Bound0_63", "TODO: exact structured conversion and tests for daikon.inv.unary.scalar.RangeInt$Bound0_63"),
-        pending("daikon.inv.unary.scalar.RangeInt$EqualMinusOne", "TODO: exact structured conversion and tests for daikon.inv.unary.scalar.RangeInt$EqualMinusOne"),
-        pending("daikon.inv.unary.scalar.RangeInt$EqualOne", "TODO: exact structured conversion and tests for daikon.inv.unary.scalar.RangeInt$EqualOne"),
-        pending("daikon.inv.unary.scalar.RangeInt$EqualZero", "TODO: exact structured conversion and tests for daikon.inv.unary.scalar.RangeInt$EqualZero"),
+        implemented("daikon.inv.unary.scalar.RangeInt$BooleanVal", invariant -> range(invariant, 1L)),
+        implemented("daikon.inv.unary.scalar.RangeInt$Bound0_63", invariant -> range(invariant, 63L)),
+        implemented("daikon.inv.unary.scalar.RangeInt$EqualMinusOne", invariant -> scalar(invariant, "==", -1L)),
+        implemented("daikon.inv.unary.scalar.RangeInt$EqualOne", invariant -> scalar(invariant, "==", 1L)),
+        implemented("daikon.inv.unary.scalar.RangeInt$EqualZero", invariant -> scalar(invariant, "==", 0L)),
         pending("daikon.inv.unary.scalar.RangeInt$Even", "TODO: exact structured conversion and tests for daikon.inv.unary.scalar.RangeInt$Even"),
-        pending("daikon.inv.unary.scalar.RangeInt$GreaterEqual64", "TODO: exact structured conversion and tests for daikon.inv.unary.scalar.RangeInt$GreaterEqual64"),
-        pending("daikon.inv.unary.scalar.RangeInt$GreaterEqualZero", "TODO: exact structured conversion and tests for daikon.inv.unary.scalar.RangeInt$GreaterEqualZero"),
+        implemented("daikon.inv.unary.scalar.RangeInt$GreaterEqual64", invariant -> scalar(invariant, ">=", 64L)),
+        implemented("daikon.inv.unary.scalar.RangeInt$GreaterEqualZero", invariant -> scalar(invariant, ">=", 0L)),
         pending("daikon.inv.unary.scalar.RangeInt$PowerOfTwo", "TODO: exact structured conversion and tests for daikon.inv.unary.scalar.RangeInt$PowerOfTwo"),
         implemented("daikon.inv.unary.scalar.UpperBound", invariant -> scalar(invariant, "<=", ((UpperBound) invariant).max())),
         pending("daikon.inv.unary.scalar.UpperBoundFloat", "TODO: preserve Daikon floating-point tolerance, NaN and signed-zero semantics"),
@@ -355,8 +355,18 @@ final class DaikonPredicateCatalog {
 
     private static DaikonPredicates.Condition scalar(Invariant invariant, String operator, long value) {
         var variables = invariant.ppt.var_infos;
-        return variables.length == 1 && !variables[0].type.toString().equals("boolean")
-            ? new DaikonPredicates.Condition(variables[0].name(), operator, value) : null;
+        if (variables.length != 1) return null;
+        if (variables[0].type.toString().equals("boolean"))
+            return (operator.equals("==") || operator.equals("!=")) && (value == 0 || value == 1)
+                ? new DaikonPredicates.Condition(variables[0].name(), operator, value != 0) : null;
+        return new DaikonPredicates.Condition(variables[0].name(), operator, value);
+    }
+
+    private static DaikonPredicates.Condition range(Invariant invariant, long maximum) {
+        var variable = invariant.ppt.var_infos[0];
+        return variable.type.toString().equals("boolean")
+            ? oneOf(invariant, List.of(false, true))
+            : new DaikonPredicates.Condition(variable.name(), "between", List.of(0L, maximum));
     }
 
     private static DaikonPredicates.Condition oneOfScalar(OneOfScalar invariant) {

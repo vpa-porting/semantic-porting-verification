@@ -8,6 +8,141 @@ import org.junit.jupiter.api.Test
 
 class SpecificationRepairTest {
     @Test
+    fun `rebuilt candidate must pass independent differential fuzzing before export`() {
+        for (introduceFailure in listOf(false, true)) {
+            val directory = Files.createTempDirectory("final-differential")
+            val source = directory.resolve("source.lsl")
+            Files.writeString(
+                source,
+                """
+                libsl "1.0.0"; library Example version "1";
+                define action VALUE(n: int32): int32;
+                type Example {}
+                automaton Example: Example {
+                    fun choose(count: int32): int32 { result = action VALUE(count); }
+                }
+                """
+                    .trimIndent(),
+            )
+            val prepared = mutableListOf<Path>()
+            val generated = mutableListOf<Pair<String, Boolean>>()
+            val adapter =
+                object : VerificationAdapter {
+                    override val subject =
+                        VerificationSubject(
+                            id = "fixture",
+                            owner = "Example",
+                            function = "choose",
+                            columns =
+                                mapOf(
+                                    "limit" to "int",
+                                    "source_result" to "int",
+                                    "target_result" to "int",
+                                    "source_exception" to "java.lang.String",
+                                    "target_exception" to "java.lang.String",
+                                ),
+                            inputs = setOf("limit"),
+                            bindings = mapOf("limit" to "count"),
+                        )
+
+                    override fun replayInputs(rows: List<Observation>) = rows.map {
+                        mapOf("limit" to it.values.getValue("limit"))
+                    }
+
+                    override fun prepare(specification: Path): VerificationProgram {
+                        prepared.add(specification)
+                        val fixed = "result = 0;" in Files.readString(specification)
+                        return object : VerificationProgram {
+                            override fun observe(inputs: List<InputCase>, directory: Path) =
+                                inputs.map { input ->
+                                    val value = (input.getValue("limit") as Number).toInt()
+                                    val expected = maxOf(value, 0)
+                                    val actual = if (fixed) expected else value
+                                    Observation(
+                                        matches = actual == expected,
+                                        values =
+                                            input +
+                                                mapOf(
+                                                    "source_result" to expected,
+                                                    "target_result" to actual,
+                                                    "source_exception" to "",
+                                                    "target_exception" to "",
+                                                ),
+                                    )
+                                }
+
+                            override fun test(
+                                previous: List<InputCase>,
+                                seed: Long,
+                                runs: Int,
+                                directory: Path,
+                            ): List<Observation> {
+                                generated += directory.fileName.toString() to fixed
+                                val value = if (fixed) -4 else -3
+                                val input = mapOf("limit" to value)
+                                assertTrue(previous.none { inputKey(it) == inputKey(input) })
+                                return observe(inputs = listOf(input), directory = directory).map {
+                                    if (fixed && introduceFailure)
+                                        it.copy(
+                                            matches = false,
+                                            values = it.values + ("target_result" to 99),
+                                        )
+                                    else it
+                                }
+                            }
+                        }
+                    }
+                }
+            val root = directory.resolve("result")
+            val execution =
+                VerificationExecution(
+                    adapter = adapter,
+                    options =
+                        VerificationOptions(
+                            sourceSpecification = source.toString(),
+                            outputDirectory = root.toString(),
+                        ),
+                )
+            execution.start()
+            execution.use {
+                val baseline = execution.prepare(specification = source)
+                val before =
+                    baseline.observe(
+                        inputs = listOf(mapOf("limit" to -1), mapOf("limit" to 1)),
+                        directory = root,
+                    )
+                val refinement = SpecificationRefinement(execution = execution)
+                val proposal =
+                    requireNotNull(
+                        refinement.generate(
+                            before = before,
+                            predicates =
+                                listOf(
+                                    Predicate(
+                                        programPoint = "fixture.mismatches:::POINT",
+                                        condition = guard.single(),
+                                    )
+                                ),
+                        )
+                    )
+                val after =
+                    requireNotNull(
+                        refinement.verify(baseline = baseline, before = before, proposal = proposal)
+                    )
+                assertEquals(listOf("before" to false, "differential" to true), generated)
+                assertEquals("candidate.lsl", prepared.last().fileName.toString())
+                assertEquals(introduceFailure, after.rows.any { !it.matches })
+                assertEquals(!introduceFailure, after.validated)
+                assertEquals(
+                    !introduceFailure,
+                    Files.exists(root.resolve("refinement/validated.lsl")),
+                )
+                assertTrue(Files.exists(root.resolve("refinement/differential/observations.jsonl")))
+            }
+        }
+    }
+
+    @Test
     fun `skip derived predicates without LibSL bindings when a bound alternative exists`() {
         val directory = Files.createTempDirectory("bound-refinement")
         val source = directory.resolve("source.lsl")
@@ -71,8 +206,10 @@ class SpecificationRepairTest {
                     ),
             )
         val proposal =
-            SpecificationRefinement(execution = execution)
-                .generate(before = rows, predicates = predicates)
+            requireNotNull(
+                SpecificationRefinement(execution = execution)
+                    .generate(before = rows, predicates = predicates)
+            )
         assertEquals(expected = "limit", actual = proposal.conditions.single().variable)
         assertTrue(proposal.candidates.isNotEmpty())
         assertTrue(

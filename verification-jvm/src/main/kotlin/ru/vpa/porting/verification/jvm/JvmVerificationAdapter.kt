@@ -159,6 +159,7 @@ abstract class JvmVerificationAdapter(
             metadata,
             resultField = "source_result$resultSuffix",
             targetResultField = "target_result$resultSuffix",
+            parameterNames = call.argumentFields.map { it.removeSuffix("[..]") },
         )
     private val coverage =
         if (options.coverage)

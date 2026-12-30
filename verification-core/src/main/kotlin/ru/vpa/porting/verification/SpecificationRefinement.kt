@@ -7,6 +7,8 @@ internal data class RefinementProposal(
     val candidates: List<SpecificationRepair>,
 )
 
+internal data class RefinementValidation(val rows: List<Observation>, val validated: Boolean)
+
 /**
  * Generates candidates without tests, then selects on saved cases and validates once on held-out
  * cases.
@@ -17,9 +19,24 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
     private val subject = execution.subject
     private val directory = execution.root.resolve("refinement")
 
-    fun generate(before: List<Observation>, predicates: List<Predicate>): RefinementProposal {
+    fun generate(before: List<Observation>, predicates: List<Predicate>): RefinementProposal? {
         Files.createDirectories(directory)
         Files.copy(execution.original, directory.resolve("original.lsl"))
+        options.candidateSpecification?.let { file ->
+            return RefinementProposal(
+                conditions = emptyList(),
+                candidates =
+                    listOf(
+                        SpecificationRepair(
+                            text = Files.readString(java.nio.file.Path.of(file)),
+                            guard = "manual",
+                            expression = "manual",
+                            line = -1,
+                            actions = emptyList(),
+                        )
+                    ),
+            )
+        }
         if (before.all { it.matches })
             return RefinementProposal(conditions = emptyList(), candidates = emptyList())
         val conditions =
@@ -43,32 +60,22 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                 }
                 .minByOrNull { it.conditions.size }
                 ?.conditions
-                ?: reject(
+                ?: return reject(
                     reason =
                         "No fully observed condition with LibSL bindings separates the saved differences"
                 )
         val candidates =
-            options.candidateSpecification?.let {
-                listOf(
-                    SpecificationRepair(
-                        text = Files.readString(java.nio.file.Path.of(it)),
-                        guard = "manual",
-                        expression = "manual",
-                        line = -1,
-                        actions = emptyList(),
-                    )
-                )
-            }
-                ?: generateSpecificationRepairs(
-                    source = Files.readString(execution.original),
-                    owner = subject.owner,
-                    function = subject.function,
-                    bindings = subject.bindings,
-                    conditions = conditions,
-                    rows = before,
-                    resultField = subject.resultField,
-                    exceptionField = subject.exceptionField,
-                )
+            generateSpecificationRepairs(
+                source = Files.readString(execution.original),
+                owner = subject.owner,
+                function = subject.function,
+                bindings = subject.bindings,
+                conditions = conditions,
+                rows = before,
+                resultField = subject.resultField,
+                exceptionField = subject.exceptionField,
+                parameterNames = subject.parameterNames,
+            )
         return RefinementProposal(conditions = conditions, candidates = candidates)
     }
 
@@ -76,14 +83,14 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
         baseline: VerificationProgram,
         before: List<Observation>,
         proposal: RefinementProposal,
-    ) {
-        if (before.all { it.matches }) {
+    ): RefinementValidation? {
+        if (before.all { it.matches } && proposal.candidates.isEmpty()) {
             Files.copy(execution.original, directory.resolve("validated.lsl"))
             writeResult(
                 result = mapOf("candidateOrigin" to "unchanged", "validationStatus" to "passed"),
                 description = "No differences observed; original specification copied unchanged.",
             )
-            return
+            return RefinementValidation(rows = before, validated = true)
         }
         val cases = adapter.replayInputs(rows = before)
         val attempts = mutableListOf<Map<String, Any?>>()
@@ -137,13 +144,30 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                 )
             val fresh =
                 compare(before = freshBefore, after = freshAfter, conditions = proposal.conditions)
+            val heldOutPassed =
+                freshAfter.all { it.matches } && fresh["changedOutsideCondition"] == 0
+            // Rebuild the complete exported candidate and fuzz it independently. Its failures
+            // never feed another proposal; saved and previous held-out inputs are excluded.
+            val finalRows =
+                if (heldOutPassed)
+                    execution.test(
+                        program =
+                            execution.prepare(specification = directory.resolve("candidate.lsl")),
+                        previous = cases + adapter.replayInputs(rows = freshBefore),
+                        seed = options.seed + 3,
+                        phase = "refinement/differential",
+                        specification = directory.resolve("candidate.lsl"),
+                    )
+                else freshAfter
             val results =
                 listOf(mapOf("dataset" to "saved") + saved, mapOf("dataset" to "fresh") + fresh)
-            val passed = results.all {
-                it["differencesAfter"] == 0 &&
-                    it["introduced"] == 0 &&
-                    it["changedOutsideCondition"] == 0
-            }
+            val passed =
+                finalRows.all { it.matches } &&
+                    results.all {
+                        it["differencesAfter"] == 0 &&
+                            it["introduced"] == 0 &&
+                            it["changedOutsideCondition"] == 0
+                    }
             if (passed)
                 Files.copy(directory.resolve("candidate.lsl"), directory.resolve("validated.lsl"))
             writeResult(
@@ -161,14 +185,19 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                         "availableCandidates" to proposal.candidates.size,
                         "planningEvidence" to candidate.planningEvidence,
                         "datasets" to results,
+                        "finalDifferential" to
+                            mapOf(
+                                "total" to finalRows.size,
+                                "differences" to finalRows.count { !it.matches },
+                                "executed" to heldOutPassed,
+                            ),
                     ),
                 description =
-                    "Guard: ${repair.guard}; result: ${repair.expression}\nPlacement: before ${repair.actions} at LibSL line ${repair.line}\n${results.joinToString("\n")}",
+                    "Guard: ${repair.guard}; result: ${repair.expression}\nPlacement: before ${repair.actions} at LibSL line ${repair.line}\n${results.joinToString("\n")}\nFinal differential: ${finalRows.size} inputs, ${finalRows.count { !it.matches }} differences; executed: $heldOutPassed",
             )
-            check(passed) { "Candidate failed held-out checks; see $directory" }
-            return
+            return RefinementValidation(rows = finalRows, validated = passed)
         }
-        reject(reason = "No candidate passed the saved cases", attempts = attempts)
+        return reject(reason = "No candidate passed the saved cases", attempts = attempts)
     }
 
     private fun compare(
@@ -188,7 +217,7 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                 },
         )
 
-    private fun reject(reason: String, attempts: List<Map<String, Any?>> = emptyList()): Nothing {
+    private fun reject(reason: String, attempts: List<Map<String, Any?>> = emptyList()): Nothing? {
         writeResult(
             result =
                 mapOf(
@@ -198,7 +227,7 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                 ),
             description = "No validated specification: $reason",
         )
-        error(reason)
+        return null
     }
 
     private fun writeResult(result: Map<String, Any?>, description: String) {

@@ -14,6 +14,33 @@ internal class VerificationExecution(
     val original: Path = Path.of(options.sourceSpecification)
     var analysisDirectory: Path = root.resolve("learn")
     private val programs = mutableListOf<VerificationProgram>()
+    private var differencesBefore = 0
+
+    fun finish(
+        before: List<Observation>,
+        after: List<Observation>? = null,
+        refinement: String = "disabled",
+    ): VerificationResult {
+        val remaining = (after ?: before).count { !it.matches }
+        val result =
+            VerificationResult(
+                status =
+                    when {
+                        refinement == "not_found" && options.candidateSpecification != null ->
+                            VerificationStatus.ERROR
+                        remaining == 0 && refinement != "failed" -> VerificationStatus.PASSED
+                        else -> VerificationStatus.DIFFERENCES_FOUND
+                    },
+                differencesBefore = before.count { !it.matches },
+                differencesAfter = after?.count { !it.matches },
+                refinement = refinement,
+            )
+        Files.writeString(root.resolve("result.json"), DaikonTrace.jsonText(value = result))
+        println(
+            "Verification: ${result.status}; differences before: ${result.differencesBefore}; after: ${result.differencesAfter ?: "not checked"}"
+        )
+        return result
+    }
 
     fun start() {
         require(options.testMethod == "differential") {
@@ -80,6 +107,8 @@ internal class VerificationExecution(
     }
 
     fun save(rows: List<Observation>, phase: String, specification: Path = original) {
+        if (phase in setOf("learn", "validation", "differential", "replay"))
+            differencesBefore += rows.count { !it.matches }
         DaikonTrace(
                 method = subject.id,
                 columns = subject.columns,
@@ -115,6 +144,18 @@ internal class VerificationExecution(
     }
 
     fun recordFailure(error: Throwable) {
+        Files.writeString(
+            root.resolve("result.json"),
+            DaikonTrace.jsonText(
+                value =
+                    VerificationResult(
+                        status = VerificationStatus.ERROR,
+                        differencesBefore = differencesBefore,
+                        differencesAfter = null,
+                        refinement = "incomplete",
+                    )
+            ),
+        )
         Files.writeString(
             root.resolve("failure.json"),
             DaikonTrace.jsonText(

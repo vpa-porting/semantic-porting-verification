@@ -30,6 +30,7 @@ fun generateSpecificationRepairs(
     limit: Int = 16,
     resultField: String = "source_result",
     exceptionField: String = "source_exception",
+    parameterNames: List<String> = emptyList(),
 ): List<SpecificationRepair> {
     fun nodes(tree: ParseTree): List<ParseTree> =
         listOf(tree) + (0 until tree.childCount).flatMap { nodes(tree.getChild(it)) }
@@ -59,9 +60,13 @@ fun generateSpecificationRepairs(
             it.name.text == owner
         }
     val declaration =
-        nodes(automaton).filterIsInstance<LibSLParser.FunctionDeclContext>().single {
-            it.functionHeader().functionName.text == function
-        }
+        nodes(automaton).filterIsInstance<LibSLParser.FunctionDeclContext>().singleOrNull {
+            val header = it.functionHeader()
+            header.functionName.text == function &&
+                (parameterNames.isEmpty() ||
+                    header.functionDeclArgList()?.parameter()?.map { it.name.text } ==
+                        parameterNames)
+        } ?: return emptyList()
     val statements = nodes(declaration).filterIsInstance<LibSLParser.FunctionBodyStatementContext>()
     val affected = rows.filter { row -> conditions.all { it.test(row.values) == true } }
     require(affected.isNotEmpty())

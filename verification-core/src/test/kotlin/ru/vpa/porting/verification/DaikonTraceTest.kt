@@ -85,13 +85,20 @@ class DaikonTraceTest {
                     mapOf(
                         "x" to -(i % 10 + 1),
                         "y" to i % 10 + 20,
+                        "flag" to true,
                         "text" to listOf("one\ud800", "two\n\"", "three")[i % 3],
                         "items[..]" to intArrayOf(i, i + 1),
                     ),
                 )
             }
         val columns =
-            mapOf("x" to "int", "y" to "int", "text" to "java.lang.String", "items[..]" to "int[]")
+            mapOf(
+                "x" to "int",
+                "y" to "int",
+                "flag" to "boolean",
+                "text" to "java.lang.String",
+                "items[..]" to "int[]",
+            )
         runDaikon(jar, DaikonTrace("native.example", columns, rows).write(directory), directory)
         val predicates = DaikonTrace.readPredicates(directory)
         assertTrue(predicates.all { it.condition != null || it.todo?.startsWith("TODO:") == true })
@@ -137,7 +144,91 @@ class DaikonTraceTest {
                     message =
                         "Every concrete class in the supplied Daikon jar must have an explicit catalog entry",
                 )
-                assertEquals(expected = 13, actual = support.count { it.status == "supported" })
+                assertEquals(expected = 21, actual = support.count { it.status == "supported" })
+                val invariantType = loader.loadClass("daikon.inv.Invariant")
+                val sliceType = loader.loadClass("daikon.PptSlice")
+                val convert =
+                    explicitCatalog.getDeclaredMethod("convert", invariantType).apply {
+                        isAccessible = true
+                    }
+                val points =
+                    loader
+                        .loadClass("daikon.FileIO")
+                        .getMethod(
+                            "read_serialized_pptmap",
+                            java.io.File::class.java,
+                            Boolean::class.javaPrimitiveType,
+                        )
+                        .invoke(null, directory.resolve("result.inv.gz").toFile(), true)
+                val allPoints =
+                    points.javaClass.getMethod("ppt_all_iterable").invoke(points) as Iterable<*>
+                val instances = allPoints.flatMap { point ->
+                    point!!.javaClass.getMethod("invariants_vector").invoke(point) as List<*>
+                }
+                fun slice(name: String): Any =
+                    instances
+                        .map { invariantType.getField("ppt").get(it) }
+                        .first { slice ->
+                            val variables = sliceType.getField("var_infos").get(slice) as Array<*>
+                            variables.size == 1 &&
+                                variables.single()!!.let {
+                                    it.javaClass.getMethod("name").invoke(it)
+                                } == name
+                        }
+                fun condition(kind: String, name: String): Pair<Any, Condition> {
+                    val type = loader.loadClass("daikon.inv.unary.scalar.$kind")
+                    val instance =
+                        type
+                            .getMethod("instantiate_dyn", sliceType)
+                            .invoke(type.getMethod("get_proto").invoke(null), slice(name))
+                    val converted = requireNotNull(convert.invoke(null, instance))
+                    fun field(name: String) =
+                        converted.javaClass
+                            .getDeclaredMethod(name)
+                            .apply { isAccessible = true }
+                            .invoke(converted)
+                    return instance to
+                        Condition(
+                            variable = field("variable") as String,
+                            operator = field("operator") as String,
+                            constant = field("constant"),
+                        )
+                }
+                for (kind in
+                    listOf(
+                        "Positive",
+                        "RangeInt\$BooleanVal",
+                        "RangeInt\$Bound0_63",
+                        "RangeInt\$EqualMinusOne",
+                        "RangeInt\$EqualOne",
+                        "RangeInt\$EqualZero",
+                        "RangeInt\$GreaterEqual64",
+                        "RangeInt\$GreaterEqualZero",
+                    )) {
+                    val (instance, condition) = condition(kind = kind, name = "x")
+                    for (value in listOf(Long.MIN_VALUE, -1L, 0L, 1L, 63L, 64L, Long.MAX_VALUE)) {
+                        val native =
+                            instance.javaClass
+                                .getMethod(
+                                    "check_modified",
+                                    Long::class.javaPrimitiveType,
+                                    Int::class.javaPrimitiveType,
+                                )
+                                .invoke(instance, value, 1) !=
+                                loader
+                                    .loadClass("daikon.inv.InvariantStatus")
+                                    .getField("FALSIFIED")
+                                    .get(null)
+                        assertEquals(
+                            native,
+                            condition.test(values = mapOf("x" to value)),
+                            "$kind: $value",
+                        )
+                    }
+                }
+                val (_, booleanNonZero) = condition(kind = "NonZero", name = "flag")
+                assertEquals(true, booleanNonZero.test(values = mapOf("flag" to true)))
+                assertEquals(false, booleanNonZero.test(values = mapOf("flag" to false)))
                 val reason =
                     explicitCatalog
                         .getDeclaredMethod("todo", String::class.java)

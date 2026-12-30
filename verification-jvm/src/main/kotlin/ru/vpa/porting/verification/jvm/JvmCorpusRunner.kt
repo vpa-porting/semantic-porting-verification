@@ -4,7 +4,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import ru.vpa.porting.verification.DaikonTrace
 import ru.vpa.porting.verification.VerificationOptions
+import ru.vpa.porting.verification.VerificationResult
 import ru.vpa.porting.verification.VerificationSession
+import ru.vpa.porting.verification.VerificationStatus
 
 /** Run every selected modeled overload, retaining each report even when another method fails. */
 object JvmCorpusRunner {
@@ -12,8 +14,9 @@ object JvmCorpusRunner {
         val signature: String,
         val directory: String,
         val error: String?,
+        val result: VerificationResult? = null,
     ) {
-        val status = if (error == null) "passed" else "failed"
+        val status = result?.status ?: VerificationStatus.ERROR
     }
 
     @JvmStatic
@@ -56,11 +59,15 @@ object JvmCorpusRunner {
             )
         }
         if (functions.size == 1) {
-            runSession(
-                options = options,
-                configured = configuration(function = functions.single()),
-                backend = backend,
-            )
+            val result =
+                runSession(
+                    options = options,
+                    configured = configuration(function = functions.single()),
+                    backend = backend,
+                )
+            check(result.status == VerificationStatus.PASSED) {
+                "${result.status}; see ${options.outputDirectory}/report.md"
+            }
             return
         }
         require(configured.sourceDirectory.isBlank() && configured.parameters.isEmpty()) {
@@ -78,13 +85,15 @@ object JvmCorpusRunner {
             val name = "${index + 1}-${function.name}"
             val methodOptions = options.copy(outputDirectory = root.resolve(name).toString())
             println("Verifying ${index + 1}/${functions.size}: $signature")
+            var result: VerificationResult? = null
             val failure =
                 try {
-                    runSession(
-                        options = methodOptions,
-                        configured = configuration(function = function),
-                        backend = backend,
-                    )
+                    result =
+                        runSession(
+                            options = methodOptions,
+                            configured = configuration(function = function),
+                            backend = backend,
+                        )
                     null
                 } catch (error: Exception) {
                     Files.createDirectories(root.resolve(name))
@@ -104,10 +113,11 @@ object JvmCorpusRunner {
                 signature = signature,
                 directory = name,
                 error = failure,
+                result = result,
             )
         }
         writeReport(root = root, results = results)
-        check(results.none { it.error != null }) {
+        check(results.all { it.status == VerificationStatus.PASSED }) {
             "Some methods failed; see ${root.resolve("report.md")}"
         }
     }
@@ -116,14 +126,13 @@ object JvmCorpusRunner {
         options: VerificationOptions,
         configured: JvmCorpusConfiguration,
         backend: JvmMigrationBackend,
-    ) {
+    ): VerificationResult =
         VerificationSession(
                 adapter =
                     JvmCorpusAdapter(options = options, configured = configured, backend = backend),
                 options = options,
             )
             .run()
-    }
 
     private fun writeReport(root: Path, results: List<MethodResult>) {
         Files.writeString(root.resolve("methods.json"), DaikonTrace.jsonText(value = results))

@@ -81,6 +81,20 @@ data class VerificationOptions(
     val testMethod: String = "differential",
 )
 
+enum class VerificationStatus {
+    PASSED,
+    DIFFERENCES_FOUND,
+    ERROR,
+}
+
+/** Completion of analysis is separate from agreement of the tested programs. */
+data class VerificationResult(
+    val status: VerificationStatus,
+    val differencesBefore: Int,
+    val differencesAfter: Int?,
+    val refinement: String,
+)
+
 data class VerificationSubject(
     val id: String,
     val owner: String,
@@ -93,6 +107,7 @@ data class VerificationSubject(
     val exceptionField: String = "source_exception",
     val targetResultField: String = "target_result",
     val targetExceptionField: String = "target_exception",
+    val parameterNames: List<String> = emptyList(),
 )
 
 /** Implement this boundary for another compiler, language, platform or test framework. */

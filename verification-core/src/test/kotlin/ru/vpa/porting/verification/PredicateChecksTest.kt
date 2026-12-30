@@ -10,6 +10,33 @@ class PredicateChecksTest {
     private val nonNull = Condition("input_is_null", "==", false)
 
     @Test
+    fun `integer ranges include their exact boundaries and missing values remain unknown`() {
+        val condition = Condition(variable = "x", operator = "between", constant = listOf(0, 63))
+        for (value in listOf(-1, 0, 1, 63, 64)) assertEquals(
+            value in 0..63,
+            condition.test(values = mapOf("x" to value)),
+        )
+        assertNull(condition.test(values = mapOf("x" to null)))
+        assertEquals(
+            "(((count) >= 0) && ((count) <= 63))",
+            condition.toLibslExpression(bindings = mapOf("x" to "count")),
+        )
+        val candidates =
+            generateCandidateConditions(
+                predicates =
+                    listOf(
+                        Predicate(
+                            programPoint = "method.mismatches:::POINT",
+                            condition = Condition("x", "==", otherVariable = "x"),
+                        )
+                    ),
+                method = "method",
+                inputs = setOf("x"),
+            )
+        assertTrue(candidates.isEmpty())
+    }
+
+    @Test
     fun `retain low confidence native predicates as candidates for explicit validation`() {
         val candidates =
             generateCandidateConditions(
