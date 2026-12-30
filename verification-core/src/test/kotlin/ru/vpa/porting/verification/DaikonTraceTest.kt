@@ -117,13 +117,36 @@ class DaikonTraceTest {
             )
         assertTrue(support.size > 100)
         assertTrue(support.all { it.status == "supported" || it.todo?.startsWith("TODO:") == true })
-        URLClassLoader(arrayOf(jar.toUri().toURL()), ClassLoader.getPlatformClassLoader()).use {
-            loader ->
-            val daikon = loader.loadClass("daikon.Daikon")
-            daikon.getMethod("setup_proto_invs").invoke(null)
-            val prototypes = daikon.getField("proto_invs").get(null) as List<*>
-            val catalog = support.map { it.kind }.toSet()
-            assertTrue(prototypes.all { it!!.javaClass.name in catalog })
-        }
+        URLClassLoader(
+                arrayOf(directory.resolve("daikon-api").toUri().toURL(), jar.toUri().toURL()),
+                ClassLoader.getPlatformClassLoader(),
+            )
+            .use { loader ->
+                val daikon = loader.loadClass("daikon.Daikon")
+                daikon.getMethod("setup_proto_invs").invoke(null)
+                val prototypes = daikon.getField("proto_invs").get(null) as List<*>
+                val catalog = support.map { it.kind }.toSet()
+                assertTrue(prototypes.all { it!!.javaClass.name in catalog })
+                val explicitCatalog =
+                    loader.loadClass("ru.vpa.porting.verification.DaikonPredicateCatalog")
+                val kinds =
+                    explicitCatalog
+                        .getDeclaredMethod("knownKinds")
+                        .apply { isAccessible = true }
+                        .invoke(null) as Set<*>
+                assertEquals(
+                    expected = catalog,
+                    actual = kinds,
+                    message =
+                        "Every concrete class in the supplied Daikon jar must have an explicit catalog entry",
+                )
+                assertEquals(expected = 13, actual = support.count { it.status == "supported" })
+                val reason =
+                    explicitCatalog
+                        .getDeclaredMethod("todo", String::class.java)
+                        .apply { isAccessible = true }
+                        .invoke(null, "daikon.inv.future.NewInvariant") as String
+                assertTrue(reason.startsWith("TODO: uncatalogued Daikon invariant class:"))
+            }
     }
 }

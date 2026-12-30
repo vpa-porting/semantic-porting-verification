@@ -20,7 +20,7 @@ Keep gradlePluginPortal(), mavenCentral() and maven("https://jitpack.io") there 
 In build.gradle.kts:
 
 ```kotlin
-plugins { id("ru.vpa.porting.verification") version "0.5.0-SNAPSHOT" }
+plugins { id("ru.vpa.porting.verification") version "0.5.1-SNAPSHOT" }
 
 verification {
     backendClass.set("example.JavaMigrationBackend")
@@ -78,7 +78,7 @@ For another language/platform, implement `VerificationAdapter` / `VerificationPr
 1. `Verification.kt`: values, options and the language-neutral adapter contract.
 2. `VerificationSession.kt`: the nine visible pipeline stages; `VerificationExecution.kt`: datasets/resources/artifacts; `SpecificationRefinement.kt`: separate candidate generation and differential validation.
 3. `PredicateChecks.kt` / `SpecificationRepair.kt`: conditions and placement before semantic actions.
-4. `DaikonTrace.kt` / `DaikonPredicates.java` / `VerificationReport.kt`: native input/output and reports.
+4. `DaikonTrace.kt` / `DaikonPredicates.java` / `VerificationReport.kt`: native input/output and reports; `DaikonPredicateCatalog.java`: every native class listed explicitly with its converter or TODO.
 5. `JvmCorpusAdapter.kt`: method discovery, proxy generation and migration boundary; `JvmCompiler.kt`: compilation/resource ownership; `JvmVerificationAdapter.kt`: shared comparison; `JazzerInputs.kt`: standalone fuzz worker and input decoding; `JvmCoverage.kt`: coverage for explicit replay.
 6. `VerificationPlugin.kt`: Gradle wiring only.
 
@@ -92,7 +92,7 @@ In infer mode, `DaikonTrace.write` exports labeled matches/mismatches and `runDa
 
 `report.md` links all differing inputs and both outcomes, coverage, exact Daikon inputs/commands, native predicates and full original/candidate/validated .lsl files. No patch is generated. Reports are finalized on failure as well.
 
-All native invariant instances are exported. `predicate-support.json` inventories every concrete invariant class in the configured jar: Daikon 5.9.2 has 274 classes, 13 structured conversions and 261 explicit TODOs. Unsupported instances retain a reason. Floating-point tolerance, quantified sequences, arithmetic/composed predicates and unsupported representations are not silently accepted. LibSL loops are never invented.
+All native invariant instances are exported. The single `DaikonPredicateCatalog.java` resource explicitly lists every concrete Daikon 5.9.2 invariant class: each of the 13 supported entries delegates to its implementation in that class; each of the 261 unsupported entries has its own TODO. The exporter and support report use this catalog as their source of truth. The native test compares catalog entries with the complete supplied jar to detect added/removed classes. An unknown runtime class is still exported with an uncatalogued TODO. `predicate-support.json` inventories every concrete invariant class in the configured jar: Daikon 5.9.2 has 274 classes, 13 structured conversions and 261 explicit TODOs. Unsupported instances retain a reason. Floating-point tolerance, quantified sequences, arithmetic/composed predicates and unsupported representations are not silently accepted. LibSL loops are never invented.
 
 Current repair tries input atoms/pairs and at most 16 guarded edits before semantic-action statement tails. It reuses literals, matching inputs or existing expressions. Selection uses saved cases; a disjoint dataset is evaluated once after selection. Finite agreement and an accepted SMT migration plan are evidence relative to observations/models, not a proof against a black box. Held-out inputs are generated in a separate Jazzer process/corpus with another seed and exclude all saved inputs; finite agreement remains bounded evidence.
 

@@ -214,14 +214,18 @@ fun runDaikon(jar: Path, traces: List<Path>, directory: Path): Path {
     check(Files.isRegularFile(invariants)) { "Daikon produced no serialized invariants" }
     val classes = directory.resolve("daikon-api")
     Files.createDirectories(classes)
-    val source = classes.resolve("DaikonPredicates.java")
-    val resource =
-        requireNotNull(
-            DaikonTrace::class
-                .java
-                .getResourceAsStream("/ru/vpa/porting/verification/DaikonPredicates.java")
-        )
-    resource.use { Files.write(source, it.readAllBytes()) }
+    val sources =
+        listOf("DaikonPredicates.java", "DaikonPredicateCatalog.java").map { name ->
+            val source = classes.resolve(name)
+            val resource =
+                requireNotNull(
+                    DaikonTrace::class
+                        .java
+                        .getResourceAsStream("/ru/vpa/porting/verification/$name")
+                )
+            resource.use { Files.write(source, it.readAllBytes()) }
+            source.toString()
+        }
     val gson = Path.of(GsonBuilder::class.java.protectionDomain.codeSource.location.toURI())
     val dependencies = listOf(jar.toAbsolutePath(), gson).joinToString(File.pathSeparator)
     val compiler =
@@ -238,7 +242,7 @@ fun runDaikon(jar: Path, traces: List<Path>, directory: Path): Path {
                 dependencies,
                 "-d",
                 classes.toString(),
-                source.toString(),
+                *sources.toTypedArray(),
             ) == 0
         ) {
             "Daikon API reader compilation failed; see daikon-api-compile.txt"
