@@ -20,11 +20,10 @@ Keep gradlePluginPortal(), mavenCentral() and maven("https://jitpack.io") there 
 In build.gradle.kts:
 
 ```kotlin
-plugins { id("ru.vpa.porting.verification") version "0.5.1-SNAPSHOT" }
+plugins { id("ru.vpa.porting.verification") version "0.6.0-SNAPSHOT" }
 
 verification {
     backendClass.set("example.JavaMigrationBackend")
-    daikonJar.set(layout.projectDirectory.file("tools/daikon.jar"))
     corpus("left", "SpecCorpus/commons-lang-to-jdk") {
         sourceSpec.set("commons-lang-weak-left.lsl")
         targetSpec.set("jdk.lsl")
@@ -61,13 +60,15 @@ The library derives observations, null/length features, result/exception fields 
 ## Execute independently
 
 ```sh
-./gradlew --refresh-dependencies verifyLeft -PdaikonJar=/path/to/daikon.jar
+./gradlew verifyLeft
 ./gradlew verifySpecifications                         # all configured corpora
 ./gradlew verifyLeft -Pverification.mode=differential   # compare only; no Daikon jar required
 ./gradlew verifyLeft -Pverification.repair=false        # observe and infer only
 ./gradlew verifyLeft -Pverification.replay=/path/to/validation
 ./gradlew verifyLeft -Pverification.sourceSpec=/path/to/validated.lsl
 ```
+
+The plugin resolves the official Daikon 5.9.2 distribution through an isolated `verificationDaikon` Gradle configuration and extracts its JAR into Gradle's cache. The first inference run downloads the versioned ZIP (about 100 MB); subsequent runs reuse the cache. Differential-only and replay runs do not resolve this dependency. Daikon runs in a separate process and is not added to the application or verification runtime classpath. To use a local JAR instead, set `verification.daikonJar` or pass `-PdaikonJar=/path/to/daikon.jar`; no automatic download occurs with an override.
 
 `verification.seed`, `verification.cases`, `verification.output`, `verification.coverage` and `verification.mode` override settings. Use a fresh output directory per run. The JVM defaults to Java 21, configurable with `javaVersion`. The verifier compiles `main` and its own `verification` source set. It neither compiles nor executes existing tests; ordinary test/fuzz tasks do not run the verifier.
 
@@ -110,7 +111,7 @@ Record SAT/UNSAT/UNKNOWN, formulas and witnesses. A solver result alone must not
 
 ```sh
 ./gradlew build
-./gradlew :verification-core:test -PdaikonJar=/path/to/daikon.jar
+./gradlew :verification-core:test                        # includes the native Daikon API test
 ./gradlew publishAllPublicationsToValidationRepository  # build/maven-repository
 ```
 

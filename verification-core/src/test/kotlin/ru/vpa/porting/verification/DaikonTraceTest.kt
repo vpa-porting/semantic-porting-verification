@@ -6,7 +6,6 @@ import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 class DaikonTraceTest {
@@ -77,9 +76,7 @@ class DaikonTraceTest {
 
     @Test
     fun `native API exports every observed invariant and inventories every registered type`() {
-        val configured = System.getProperty("daikonJar")
-        assumeTrue(configured != null, "Supply -PdaikonJar to exercise the native Daikon API")
-        val jar = Path.of(configured!!)
+        val jar = Path.of(requireNotNull(System.getProperty("daikonJar")))
         val directory = Files.createTempDirectory("native-daikon")
         val rows =
             (0 until 60).map { i ->

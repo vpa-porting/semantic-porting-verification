@@ -3,8 +3,10 @@ package ru.vpa.porting.verification.gradle
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.gradle.testkit.runner.GradleRunner
+import ru.vpa.porting.verification.DaikonTrace
 
 class VerificationPluginTest {
     @Test
@@ -83,21 +85,34 @@ class VerificationPluginTest {
                     mode.set("differential")
                 }
             }
+            tasks.named("verifySample") {
+                doLast {
+                    val daikon = configurations.getByName("verificationDaikon")
+                    val automatic = providers.gradleProperty("verification.mode").orNull == "infer" &&
+                        !providers.gradleProperty("daikonJar").isPresent
+                    check(daikon.state.toString() == if (automatic) "RESOLVED" else "UNRESOLVED")
+                    check(!configurations.getByName("verificationRuntimeClasspath").files.any {
+                        it.name == "daikon.jar" || it.extension == "zip"
+                    })
+                }
+            }
         """
                     .trimIndent()
             )
-        val result =
+        fun verify(arguments: List<String>) =
             GradleRunner.create()
                 .withProjectDir(directory)
                 .withArguments(
-                    "verifySpecifications",
-                    "--offline",
-                    "--stacktrace",
-                    "--gradle-user-home",
-                    System.getProperty("verification.testGradleHome"),
-                    "-PverificationRepository=$repository",
+                    listOf(
+                        "verifySpecifications",
+                        "--stacktrace",
+                        "--gradle-user-home",
+                        System.getProperty("verification.testGradleHome"),
+                        "-PverificationRepository=$repository",
+                    ) + arguments
                 )
                 .build()
+        val result = verify(arguments = listOf("--offline"))
         assertTrue(result.output.contains(":verifySample"), result.output)
         assertFalse(result.output.contains(":compileTestJava"), result.output)
         assertFalse(result.output.contains(":testClasses"), result.output)
@@ -112,5 +127,36 @@ class VerificationPluginTest {
             }
         assertTrue(proxy.readText().contains("java.util.Arrays.copyOf(data, size)"))
         assertTrue(report.resolveSibling("method.json").readText().contains("data[..]"))
+
+        val inference =
+            verify(
+                arguments =
+                    listOf(
+                        "-Pverification.mode=infer",
+                        "-Pverification.repair=false",
+                        "-Pverification.cases=100",
+                        "-Pverification.output=build/inferred",
+                    )
+            )
+        val learned = directory.resolve("build/inferred/sample/learn")
+        assertTrue(learned.resolve("predicates.json").isFile, inference.output)
+        val jar =
+            assertNotNull(
+                DaikonTrace.readObject(
+                        directory.resolve("build/verification-config/sample.json").toPath()
+                    )["daikonJar"]
+            )
+        verify(
+            arguments =
+                listOf(
+                    "--offline",
+                    "-Pverification.mode=infer",
+                    "-Pverification.repair=false",
+                    "-Pverification.cases=100",
+                    "-Pverification.output=build/overridden",
+                    "-PdaikonJar=$jar",
+                )
+        )
+        assertTrue(directory.resolve("build/overridden/sample/learn/predicates.json").isFile)
     }
 }
