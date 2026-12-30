@@ -53,6 +53,7 @@ abstract class JvmVerificationAdapter(
     private val call: JvmCall,
     bindings: Map<String, String> = emptyMap(),
     metadata: Map<String, String> = emptyMap(),
+    exceptionActions: Map<String, List<String>> = emptyMap(),
 ) : VerificationAdapter {
     // TODO: built-in projections for arbitrary objects/nested arrays, instance receivers,
     // aliases between all arguments, async calls and arbitrary void side effects.
@@ -160,6 +161,7 @@ abstract class JvmVerificationAdapter(
             resultField = "source_result$resultSuffix",
             targetResultField = "target_result$resultSuffix",
             parameterNames = call.argumentFields.map { it.removeSuffix("[..]") },
+            exceptionActions = exceptionActions,
         )
     private val coverage =
         if (options.coverage)

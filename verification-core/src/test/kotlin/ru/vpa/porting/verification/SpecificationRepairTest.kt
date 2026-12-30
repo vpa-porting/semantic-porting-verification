@@ -8,6 +8,76 @@ import org.junit.jupiter.api.Test
 
 class SpecificationRepairTest {
     @Test
+    fun `exception entry guards use exact model bindings and preserve the complete old body`() {
+        val source =
+            """
+            libsl "1.0.0"; library Example version "1";
+            // Unicode offsets 🧪
+            annotation Terminal();
+            @Terminal define action REJECT_INPUT();
+            define action KEEP(s: string): string;
+            type Example {}
+            automaton Example: Example {
+                fun choose(value: string): string {
+                    var saved: string = action KEEP(value);
+                    result = saved;
+                }
+                fun choose(other: int32): int32 { result = other; }
+            }
+            """
+                .trimIndent()
+        val conditions =
+            listOf(Condition(variable = "value_is_null", operator = "==", constant = true))
+        val rows =
+            listOf(false, true).map { matches ->
+                Observation(
+                    matches = matches,
+                    values =
+                        mapOf(
+                            "value_is_null" to true,
+                            "source_exception" to "example.InputRejected",
+                        ),
+                )
+            }
+        fun repairs(actions: Map<String, List<String>>, observations: List<Observation> = rows) =
+            generateSpecificationRepairs(
+                source = source,
+                owner = "Example",
+                function = "choose",
+                parameterNames = listOf("value"),
+                bindings = mapOf("value_is_null" to "value == null"),
+                conditions = conditions,
+                rows = observations,
+                exceptionActions = actions,
+            )
+        val repair =
+            repairs(actions = mapOf("example.InputRejected" to listOf("REJECT_INPUT"))).single()
+        assertTrue(
+            repair.text.lastIndexOf("action REJECT_INPUT();") < repair.text.indexOf("var saved:")
+        )
+        assertTrue("} else {" in repair.text)
+        assertTrue("var saved: string = action KEEP(value);" in repair.text)
+        assertTrue("result = saved;" in repair.text)
+        assertTrue("fun choose(other: int32): int32 { result = other; }" in repair.text)
+        assertEquals(conditions, repair.conditions)
+        assertTrue(repairs(actions = emptyMap()).isEmpty())
+        assertTrue(
+            repairs(actions = mapOf("another.InputRejected" to listOf("REJECT_INPUT"))).isEmpty()
+        )
+        assertTrue(
+            repairs(
+                    actions = mapOf("example.InputRejected" to listOf("REJECT_INPUT")),
+                    observations =
+                        rows +
+                            rows
+                                .first()
+                                .copy(values = rows.first().values + ("source_exception" to "")),
+                )
+                .isEmpty()
+        )
+    }
+
+    @Test
     fun `result expressions cannot move before initialization or into sibling and outer blocks`() {
         val source =
             """
@@ -128,6 +198,30 @@ class SpecificationRepairTest {
         val missing = SpecificationRefinement(execution = execution(name = "missing"))
         assertEquals(null, missing.generate(before = before, predicates = emptyList()))
         assertEquals(RefinementStatus.NO_SEPARATOR, missing.status)
+        val unmapped = SpecificationRefinement(execution = execution(name = "unmapped"))
+        assertEquals(
+            null,
+            unmapped.generate(
+                before =
+                    before.map {
+                        it.copy(
+                            values = it.values + ("source_exception" to "example.UnmodeledFailure")
+                        )
+                    },
+                predicates =
+                    listOf(
+                        Predicate(
+                            programPoint = "fixture.mismatches:::POINT",
+                            condition = guard.single(),
+                        )
+                    ),
+            ),
+        )
+        assertEquals(RefinementStatus.NO_LEGAL_CANDIDATE, unmapped.status)
+        assertTrue(
+            "example.UnmodeledFailure" in
+                Files.readString(directory.resolve("unmapped/refinement/refinement.json"))
+        )
         val failedExecution = execution(name = "failed")
         val refinement = SpecificationRefinement(execution = failedExecution)
         val proposal =
@@ -172,7 +266,8 @@ class SpecificationRepairTest {
 
     @Test
     fun `rebuilt candidate must pass independent differential fuzzing before export`() {
-        for (introduceFailure in listOf(false, true)) {
+        for ((exceptional, introduceFailure) in
+            listOf(false to false, false to true, true to false, true to true)) {
             val directory = Files.createTempDirectory("final-differential")
             val source = directory.resolve("source.lsl")
             Files.writeString(
@@ -180,6 +275,8 @@ class SpecificationRepairTest {
                 """
                 libsl "1.0.0"; library Example version "1";
                 define action VALUE(n: int32): int32;
+                annotation Terminal();
+                @Terminal define action REJECT_INPUT();
                 type Example {}
                 automaton Example: Example {
                     fun choose(count: int32): int32 { result = action VALUE(count); }
@@ -206,6 +303,10 @@ class SpecificationRepairTest {
                                 ),
                             inputs = setOf("limit"),
                             bindings = mapOf("limit" to "count"),
+                            exceptionActions =
+                                if (exceptional)
+                                    mapOf("example.InputRejected" to listOf("REJECT_INPUT"))
+                                else emptyMap(),
                         )
 
                     override fun replayInputs(rows: List<Observation>) = rows.map {
@@ -214,22 +315,30 @@ class SpecificationRepairTest {
 
                     override fun prepare(specification: Path): VerificationProgram {
                         prepared.add(specification)
-                        val fixed = "result = 0;" in Files.readString(specification)
+                        val text = Files.readString(specification)
+                        val fixed = if (exceptional) "if (" in text else "result = 0;" in text
                         return object : VerificationProgram {
                             override fun observe(inputs: List<InputCase>, directory: Path) =
                                 inputs.map { input ->
                                     val value = (input.getValue("limit") as Number).toInt()
                                     val expected = maxOf(value, 0)
                                     val actual = if (fixed) expected else value
+                                    val sourceException =
+                                        if (exceptional && value < 0) "example.InputRejected"
+                                        else ""
+                                    val targetException =
+                                        if (fixed || value == -2) sourceException else ""
                                     Observation(
-                                        matches = actual == expected,
+                                        matches =
+                                            if (exceptional) sourceException == targetException
+                                            else actual == expected,
                                         values =
                                             input +
                                                 mapOf(
                                                     "source_result" to expected,
                                                     "target_result" to actual,
-                                                    "source_exception" to "",
-                                                    "target_exception" to "",
+                                                    "source_exception" to sourceException,
+                                                    "target_exception" to targetException,
                                                 ),
                                     )
                                 }
@@ -271,7 +380,9 @@ class SpecificationRepairTest {
                 val baseline = execution.prepare(specification = source)
                 val before =
                     baseline.observe(
-                        inputs = listOf(mapOf("limit" to -1), mapOf("limit" to 1)),
+                        inputs =
+                            listOf(mapOf("limit" to -1), mapOf("limit" to 1)) +
+                                if (exceptional) listOf(mapOf("limit" to -2)) else emptyList(),
                         directory = root,
                     )
                 val refinement = SpecificationRefinement(execution = execution)
@@ -373,7 +484,10 @@ class SpecificationRepairTest {
                 SpecificationRefinement(execution = execution)
                     .generate(before = rows, predicates = predicates)
             )
-        assertEquals(expected = "limit", actual = proposal.conditions.single().variable)
+        assertEquals(
+            expected = "limit",
+            actual = proposal.candidates.first().conditions.single().variable,
+        )
         assertTrue(proposal.candidates.isNotEmpty())
         assertTrue(
             proposal.candidates.all { it.guard.contains("count") && !it.guard.contains("derived") }

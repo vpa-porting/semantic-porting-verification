@@ -20,7 +20,7 @@ Keep gradlePluginPortal(), mavenCentral() and maven("https://jitpack.io") there 
 In build.gradle.kts:
 
 ```kotlin
-plugins { id("ru.vpa.porting.verification") version "0.9.0-SNAPSHOT" }
+plugins { id("ru.vpa.porting.verification") version "0.10.0-SNAPSHOT" }
 
 verification {
     backendClass.set("example.JavaMigrationBackend")
@@ -81,7 +81,7 @@ The plugin resolves the official Daikon 5.9.2 distribution through an isolated `
 
 `result.json` and the report headline distinguish `PASSED`, `DIFFERENCES_FOUND` and `ERROR`. Successful Daikon execution alone does not mean verification passed. With repair disabled, remaining differences still make the CLI/Gradle task fail after saving the analysis. The language-neutral `VerificationSession.run()` returns the typed result; technical errors throw. Corpus summaries use the same result.
 
-The typed refinement status explains where processing stopped: `NO_SEPARATOR` (no fully observed, bound condition separates the saved groups), `NO_LEGAL_CANDIDATE` (no legal expression/location), `CANDIDATE_COMPILE_ERROR`, `CANDIDATE_PREPARATION_ERROR`, `CANDIDATE_REJECTED` (saved tests), or `VALIDATION_FAILED` (held-out/final checks). Successful cases report `UNCHANGED` or `VALIDATED`; disabled and direct supplied-specification checks are separate. Compiler/preparation failures yield an overall `ERROR`, while detected behavioral differences remain recorded. The report includes the reason and a short error summary; `refinement.json` retains every attempt and full diagnostics. A missing after-count means no accepted candidate, not that refinement was silently disabled.
+The typed refinement status explains where processing stopped: `NO_SEPARATOR` (no fully observed bound guard separates the saved groups or identifies a uniform exceptional outcome), `NO_LEGAL_CANDIDATE` (no legal expression/location or modeled exception action), `CANDIDATE_COMPILE_ERROR`, `CANDIDATE_PREPARATION_ERROR`, `CANDIDATE_REJECTED` (saved tests), or `VALIDATION_FAILED` (held-out/final checks). Successful cases report `UNCHANGED` or `VALIDATED`; disabled and direct supplied-specification checks are separate. Compiler/preparation failures yield an overall `ERROR`, while detected behavioral differences remain recorded. The report includes the reason and a short error summary; `refinement.json` retains every attempt and full diagnostics. A missing after-count means no accepted candidate, not that refinement was silently disabled.
 
 For a generated or supplied candidate, saved observations are replayed first. A held-out baseline dataset then checks the candidate without influencing selection. Finally, the complete `candidate.lsl` is migrated/compiled again and the rebuilt candidate receives its own fresh Jazzer run under `refinement/differential`; all earlier inputs are excluded. Only success in every stage exports `validated.lsl`. A failed final run is retained and never triggers selection of another candidate. `verification.sourceSpec` directly tests an externally updated specification; `verification.candidateSpec` tests it against the baseline through refinement even when automatic repair is disabled.
 
@@ -131,3 +131,7 @@ Record SAT/UNSAT/UNKNOWN, formulas and witnesses. A solver result alone must not
 ```
 
 For local integration, pass `-PverificationRepository=file:///absolute/path/to/build/maven-repository` to the consumer. Public distribution uses the separate Maven artifact branch. The testing library contains no Git publisher or CI workflow.
+
+Exceptional outcomes use exact exception types from the source observations and the target model's `@Throws` bindings. The Java backend recognizes unconditional zero-argument wrappers containing exactly one terminal action, checks that the same zero-argument `@Terminal` action is declared in the source vocabulary (including imports), and passes this metadata to the framework. There is no exception-name/action-name table. Unmapped exception types are listed in `refinement.json`; they are never substituted with a superclass or another exception.
+
+For an exceptional outcome, a candidate wraps the complete original function body in `if (guard) { action EXISTING_ACTION(); } else { original body }`. The guard uses only entry-visible parameters and bound pre-state predicates. All observations satisfying it must show the same source exception; old matching exceptional cases may also satisfy it. The search tries at most 16 candidates and accepts only a candidate with zero saved differences and no changes outside its guard, followed by independent checks. Exceptions with constructor arguments, multiple new branches and placement within a composition of actions remain unsupported. A candidate is a tested hypothesis, not a proof of completeness.

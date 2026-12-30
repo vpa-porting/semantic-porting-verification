@@ -121,6 +121,11 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
                     "Candidate origin: ${result["candidateOrigin"] ?: "unavailable"}; validation: **${result["validationStatus"]}**.\n"
                 )
                 result["reason"]?.let { appendLine("Reason: $it\n") }
+                val unmapped = result["unmappedExceptionTypes"] as? List<*>
+                if (!unmapped.isNullOrEmpty())
+                    appendLine(
+                        "Source exception types without an available terminal action: ${unmapped.joinToString()}.\n"
+                    )
                 val errors =
                     (result["attempts"] as? List<*>)
                         ?.filterIsInstance<Map<*, *>>()

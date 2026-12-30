@@ -48,6 +48,9 @@ class VerificationPluginTest {
                 import java.util.LinkedHashMap;
                 import ru.vpa.porting.verification.jvm.*;
                 public class ExampleBackend implements JvmMigrationBackend {
+                    public Map<String, List<String>> exceptionActions(java.nio.file.Path source, java.nio.file.Path target) {
+                        return Map.of("example.InputRejected", List.of("REJECT_INPUT"));
+                    }
                     public List<JvmFunction> describe(java.nio.file.Path specification) {
                         return List.of("byte[]", "char[]").stream().map(type -> {
                             var parameters = new LinkedHashMap<String, String>();
@@ -131,6 +134,7 @@ class VerificationPluginTest {
             }
         assertTrue(proxy.readText().contains("java.util.Arrays.copyOf(data, size)"))
         assertTrue(report.resolveSibling("method.json").readText().contains("data[..]"))
+        assertTrue(report.resolveSibling("session.json").readText().contains("REJECT_INPUT"))
 
         val inference =
             verify(

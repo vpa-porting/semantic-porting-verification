@@ -42,6 +42,11 @@ fun interface JvmMigrationBackend {
 
     fun describe(sourceSpecification: Path): List<JvmFunction> =
         error("This backend requires explicit parameters or implementation of describe()")
+
+    fun exceptionActions(
+        sourceSpecification: Path,
+        targetSpecification: Path,
+    ): Map<String, List<String>> = emptyMap()
 }
 
 /** Data-only configuration written by Gradle; no library-specific classes or generators. */
@@ -143,6 +148,14 @@ internal constructor(
                             parameterTypes = corpus.parameterTypes(),
                         ),
                     bindings = corpus.bindings,
+                    exceptionActions =
+                        backend.exceptionActions(
+                            sourceSpecification = specification,
+                            targetSpecification =
+                                Path.of(corpus.directory)
+                                    .resolve("specs")
+                                    .resolve(corpus.targetSpecification),
+                        ),
                 ) {
                 override fun migrate(specification: Path) =
                     migrateCorpus(specification = specification, sourceParent = sourceClassLoader)

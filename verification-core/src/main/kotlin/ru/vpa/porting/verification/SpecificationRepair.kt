@@ -12,13 +12,15 @@ data class SpecificationRepair(
     val expression: String,
     val line: Int,
     val actions: List<String>,
+    val conditions: List<Condition> = emptyList(),
 )
 
 /**
  * Grammar-bounded repair: reuse result expressions and observable literals, never invent library
  * calls.
  */
-// TODO: multiple new branches, exception/state repairs, and richer result-expression synthesis.
+// TODO: multiple new branches, state repairs, and richer result-expression synthesis.
+// Exception branches are entry guards for now; action-aware placement remains future work.
 // Quantified sequence rules need modeled semantic actions; LibSL loops cannot be generated.
 fun generateSpecificationRepairs(
     source: String,
@@ -31,6 +33,7 @@ fun generateSpecificationRepairs(
     resultField: String = "source_result",
     exceptionField: String = "source_exception",
     parameterNames: List<String> = emptyList(),
+    exceptionActions: Map<String, List<String>> = emptyMap(),
 ): List<SpecificationRepair> {
     fun nodes(tree: ParseTree): List<ParseTree> =
         listOf(tree) + (0 until tree.childCount).flatMap { nodes(tree.getChild(it)) }
@@ -116,6 +119,38 @@ fun generateSpecificationRepairs(
         candidateExpression(text = guard, scope = parameters)?.references ?: return emptyList()
     val affected = rows.filter { row -> conditions.all { it.test(row.values) == true } }
     require(affected.isNotEmpty())
+    if (affected.any { it.values[exceptionField] != "" }) {
+        val exception =
+            affected.map { it.values[exceptionField] }.distinct().singleOrNull() as? String
+                ?: return emptyList()
+        val actions = exceptionActions[exception].orEmpty()
+        val body = declaration.functionBody()?.functionBodyStatement().orEmpty()
+        if (actions.isEmpty() || body.isEmpty()) return emptyList()
+        val first = body.first()
+        val start = offset(first.start.startIndex)
+        val end = offset(body.last().stop.stopIndex + 1)
+        val indent = " ".repeat(first.start.charPositionInLine)
+        val original = source.substring(start, end).replace("\n", "\n    ")
+        return actions.distinct().take(limit).map { action ->
+            val statement = "action $action();"
+            SpecificationRepair(
+                text =
+                    source.replaceRange(
+                        start,
+                        end,
+                        "if ($guard) {\n$indent    $statement\n$indent} else {\n$indent    $original\n$indent}",
+                    ),
+                guard = guard,
+                expression = statement,
+                line = first.start.line,
+                actions =
+                    body
+                        .flatMap { nodes(it).filterIsInstance<LibSLParser.ActionUsageContext>() }
+                        .map { it.Identifier().text },
+                conditions = conditions,
+            )
+        }
+    }
     val values =
         affected
             .map { it.values.getValue(resultField) }
@@ -189,11 +224,12 @@ fun generateSpecificationRepairs(
                     val replacement =
                         "if ($guard) {\n$indent    result = ${expression.text};\n$indent} else {\n$indent    $tail\n$indent}"
                     SpecificationRepair(
-                        source.replaceRange(start, site.end, replacement),
-                        guard,
-                        expression.text,
-                        site.statement.start.line,
-                        site.actions,
+                        text = source.replaceRange(start, site.end, replacement),
+                        guard = guard,
+                        expression = expression.text,
+                        line = site.statement.start.line,
+                        actions = site.actions,
+                        conditions = conditions,
                     )
                 }
         }

@@ -2,10 +2,7 @@ package ru.vpa.porting.verification
 
 import java.nio.file.Files
 
-internal data class RefinementProposal(
-    val conditions: List<Condition>,
-    val candidates: List<SpecificationRepair>,
-)
+internal data class RefinementProposal(val candidates: List<SpecificationRepair>)
 
 internal data class RefinementValidation(val rows: List<Observation>, val validated: Boolean)
 
@@ -18,15 +15,21 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
     private val options = execution.options
     private val subject = execution.subject
     private val directory = execution.root.resolve("refinement")
+    private var unmappedExceptionTypes = emptyList<String>()
     var status = RefinementStatus.INCOMPLETE
         private set
 
     fun generate(before: List<Observation>, predicates: List<Predicate>): RefinementProposal? {
+        unmappedExceptionTypes =
+            before
+                .filter { !it.matches }
+                .mapNotNull { it.values[subject.exceptionField] as? String }
+                .filter { it.isNotEmpty() && subject.exceptionActions[it].isNullOrEmpty() }
+                .distinct()
         Files.createDirectories(directory)
         Files.copy(execution.original, directory.resolve("original.lsl"))
         options.candidateSpecification?.let { file ->
             return RefinementProposal(
-                conditions = emptyList(),
                 candidates =
                     listOf(
                         SpecificationRepair(
@@ -36,12 +39,11 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                             line = -1,
                             actions = emptyList(),
                         )
-                    ),
+                    )
             )
         }
-        if (before.all { it.matches })
-            return RefinementProposal(conditions = emptyList(), candidates = emptyList())
-        val conditions =
+        if (before.all { it.matches }) return RefinementProposal(candidates = emptyList())
+        val guards =
             generateCandidateConditions(
                     predicates = predicates,
                     method = subject.id,
@@ -55,37 +57,60 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                 }
                 .map { evaluateConditions(conditions = it, rows = before) }
                 .filter {
-                    it.differences == before.count { row -> !row.matches } &&
-                        it.matches == 0 &&
-                        it.unknownDifferences == 0 &&
-                        it.unknownMatches == 0
+                    it.differences > 0 && it.unknownDifferences == 0 && it.unknownMatches == 0
                 }
-                .minByOrNull { it.conditions.size }
-                ?.conditions
-                ?: return reject(
-                    status = RefinementStatus.NO_SEPARATOR,
-                    reason =
-                        "No fully observed condition with LibSL bindings separates the saved differences",
+                .filter { assessment ->
+                    val separates =
+                        assessment.differences == before.count { !it.matches } &&
+                            assessment.matches == 0
+                    val affected = before.filter { row ->
+                        assessment.conditions.all { it.test(row.values) == true }
+                    }
+                    // A guard may include old matches if they already throw the same exception.
+                    // Replay still checks all old matches and differences, including side effects.
+                    val exception =
+                        affected.map { it.values[subject.exceptionField] }.distinct().singleOrNull()
+                    separates || (exception is String && exception.isNotEmpty())
+                }
+                .sortedWith(
+                    compareByDescending<Assessment> { it.differences }
+                        .thenBy { it.conditions.size }
+                        .thenBy { it.matches }
                 )
-        val candidates =
-            generateSpecificationRepairs(
-                source = Files.readString(execution.original),
-                owner = subject.owner,
-                function = subject.function,
-                bindings = subject.bindings,
-                conditions = conditions,
-                rows = before,
-                resultField = subject.resultField,
-                exceptionField = subject.exceptionField,
-                parameterNames = subject.parameterNames,
+        if (guards.isEmpty())
+            return reject(
+                status = RefinementStatus.NO_SEPARATOR,
+                reason =
+                    "No fully observed bound condition separates the differences or describes a uniform exceptional outcome",
             )
+        val source = Files.readString(execution.original)
+        val candidates =
+            guards
+                .asSequence()
+                .flatMap { assessment ->
+                    generateSpecificationRepairs(
+                        source = source,
+                        owner = subject.owner,
+                        function = subject.function,
+                        bindings = subject.bindings,
+                        conditions = assessment.conditions,
+                        rows = before,
+                        resultField = subject.resultField,
+                        exceptionField = subject.exceptionField,
+                        parameterNames = subject.parameterNames,
+                        exceptionActions = subject.exceptionActions,
+                    )
+                }
+                .distinctBy { it.text }
+                .take(16)
+                .toList()
         if (candidates.isEmpty())
             return reject(
                 status = RefinementStatus.NO_LEGAL_CANDIDATE,
                 reason =
-                    "No in-scope expression and semantic-action location can realize the inferred condition",
+                    "No in-scope result expression or modeled zero-argument terminal exception action can realize the inferred conditions",
             )
-        return RefinementProposal(conditions = conditions, candidates = candidates)
+        return RefinementProposal(candidates = candidates)
     }
 
     fun verify(
@@ -105,6 +130,7 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
         val cases = adapter.replayInputs(rows = before)
         val attempts = mutableListOf<Map<String, Any?>>()
         for ((index, repair) in proposal.candidates.withIndex()) {
+            val conditions = repair.conditions
             val file = directory.resolve("attempt-${index + 1}.lsl")
             Files.writeString(file, repair.text)
             val candidate =
@@ -129,7 +155,7 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                     phase = "refinement/attempt-${index + 1}",
                     specification = file,
                 )
-            val saved = compare(before = before, after = after, conditions = proposal.conditions)
+            val saved = compare(before = before, after = after, conditions = conditions)
             attempts +=
                 mapOf(
                     "line" to repair.line,
@@ -160,8 +186,7 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                     phase = "refinement/fresh/after",
                     specification = file,
                 )
-            val fresh =
-                compare(before = freshBefore, after = freshAfter, conditions = proposal.conditions)
+            val fresh = compare(before = freshBefore, after = freshAfter, conditions = conditions)
             val heldOutPassed =
                 freshAfter.all { it.matches } && fresh["changedOutsideCondition"] == 0
             // Rebuild the complete exported candidate and fuzz it independently. Its failures
@@ -195,9 +220,9 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                     mapOf(
                         "candidateOrigin" to
                             if (options.candidateSpecification == null) "automatic" else "manual",
-                        "conditions" to proposal.conditions,
+                        "conditions" to conditions,
                         "guard" to repair.guard,
-                        "resultExpression" to repair.expression,
+                        "replacement" to repair.expression,
                         "beforeActions" to repair.actions,
                         "specificationLine" to repair.line,
                         "attempts" to attempts,
@@ -212,7 +237,7 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                             ),
                     ),
                 description =
-                    "Guard: ${repair.guard}; result: ${repair.expression}\nPlacement: before ${repair.actions} at LibSL line ${repair.line}\n${results.joinToString("\n")}\nFinal differential: ${finalRows.size} inputs, ${finalRows.count { !it.matches }} differences; executed: $heldOutPassed",
+                    "Guard: ${repair.guard}; replacement: ${repair.expression}\nPlacement: before ${repair.actions} at LibSL line ${repair.line}\n${results.joinToString("\n")}\nFinal differential: ${finalRows.size} inputs, ${finalRows.count { !it.matches }} differences; executed: $heldOutPassed",
             )
             return RefinementValidation(rows = finalRows, validated = passed)
         }
@@ -258,6 +283,7 @@ internal class SpecificationRefinement(private val execution: VerificationExecut
                 mapOf(
                     "reason" to reason,
                     "attempts" to attempts,
+                    "unmappedExceptionTypes" to unmappedExceptionTypes,
                 ),
             description = "No validated specification: $reason",
         )

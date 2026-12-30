@@ -124,6 +124,8 @@ data class VerificationSubject(
     val targetResultField: String = "target_result",
     val targetExceptionField: String = "target_exception",
     val parameterNames: List<String> = emptyList(),
+    /** Exact exception type -> available zero-argument terminal actions, supplied by the models. */
+    val exceptionActions: Map<String, List<String>> = emptyMap(),
 )
 
 /** Implement this boundary for another compiler, language, platform or test framework. */
