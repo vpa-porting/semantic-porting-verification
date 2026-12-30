@@ -1,0 +1,137 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "ru.vpa.porting",
+    "module": "verification-jvm",
+    "version": "0.7.0-SNAPSHOT",
+    "attributes": {
+      "org.gradle.status": "integration"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.13"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "ru.vpa.porting",
+          "module": "verification-core",
+          "version": {
+            "requires": "0.7.0-SNAPSHOT"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.1.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "verification-jvm-0.7.0-SNAPSHOT.jar",
+          "url": "verification-jvm-0.7.0-SNAPSHOT.jar",
+          "size": 99077,
+          "sha512": "0eee36785e535de8ca7ec0daa736ed88cf3bccf575091ef8caa5fe4d5f70c21598c5a0932cdeaf2e3a03914a7ca905397309fb1a4d05e0a21fa82fe3d35d80f7",
+          "sha256": "602f8b746ac7e7a1a82b370cc5588b2e42b96def05646fb0904fcb7b4d7df352",
+          "sha1": "e2e3141400646ba6e12efc03d46c5935abed510b",
+          "md5": "79258216278478b7108b00b7095d6240"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 17,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jacoco",
+          "module": "org.jacoco.core",
+          "version": {
+            "requires": "0.8.13"
+          }
+        },
+        {
+          "group": "com.code-intelligence",
+          "module": "jazzer",
+          "version": {
+            "requires": "0.30.0"
+          }
+        },
+        {
+          "group": "com.code-intelligence",
+          "module": "jazzer-api",
+          "version": {
+            "requires": "0.30.0"
+          }
+        },
+        {
+          "group": "ru.vpa.porting",
+          "module": "verification-core",
+          "version": {
+            "requires": "0.7.0-SNAPSHOT"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.1.10"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "verification-jvm-0.7.0-SNAPSHOT.jar",
+          "url": "verification-jvm-0.7.0-SNAPSHOT.jar",
+          "size": 99077,
+          "sha512": "0eee36785e535de8ca7ec0daa736ed88cf3bccf575091ef8caa5fe4d5f70c21598c5a0932cdeaf2e3a03914a7ca905397309fb1a4d05e0a21fa82fe3d35d80f7",
+          "sha256": "602f8b746ac7e7a1a82b370cc5588b2e42b96def05646fb0904fcb7b4d7df352",
+          "sha1": "e2e3141400646ba6e12efc03d46c5935abed510b",
+          "md5": "79258216278478b7108b00b7095d6240"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "verification-jvm-0.7.0-SNAPSHOT-sources.jar",
+          "url": "verification-jvm-0.7.0-SNAPSHOT-sources.jar",
+          "size": 17765,
+          "sha512": "0c950c04754e09640e0fc4af2e770e96a454f62f0b8adb7b358a27e2cae2a0309b21ecd6635daf293b30088a99b41a8da23aecd4897de1a16008699b2caee22d",
+          "sha256": "b7466c12fc82e10aa78afd09d6f67a89e158e10a3d7383ec413979d8d3bc79a1",
+          "sha1": "4eee0934affd54dcfe1bd60d565641a933b4899e",
+          "md5": "4ae5bfa8340a3b976a64850a56608b2a"
+        }
+      ]
+    }
+  ]
+}
