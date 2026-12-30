@@ -124,11 +124,8 @@ fun generateCandidateConditions(
     require(maxCandidates > 0)
     val atoms =
         predicates
-            .filter {
-                it.programPoint == "$method.mismatches:::POINT" &&
-                    it.justified != false &&
-                    it.worthPrinting != false
-            }
+            // Native confidence/printing flags are metadata, not a proof or our test oracle.
+            .filter { it.programPoint == "$method.mismatches:::POINT" }
             .mapNotNull { it.condition }
             .filter {
                 it.variable in inputs && (it.otherVariable == null || it.otherVariable in inputs)

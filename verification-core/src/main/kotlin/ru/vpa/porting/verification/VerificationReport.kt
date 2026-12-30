@@ -43,10 +43,12 @@ fun writeVerificationReport(directory: Path, daikon: Path) {
                 for (name in
                     listOf(
                         "jazzer.json",
+                        "jazzer-config.json",
                         "jazzer-command.json",
                         "jazzer.log",
                         "jazzer-coverage.txt",
                         "jazzer-observations.jsonl",
+                        "replay.json",
                     )) {
                     val artifact = file.resolveSibling(name)
                     if (Files.exists(artifact)) link(artifact)

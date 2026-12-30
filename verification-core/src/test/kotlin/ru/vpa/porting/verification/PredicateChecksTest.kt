@@ -10,6 +10,36 @@ class PredicateChecksTest {
     private val nonNull = Condition("input_is_null", "==", false)
 
     @Test
+    fun `retain low confidence native predicates as candidates for explicit validation`() {
+        val candidates =
+            generateCandidateConditions(
+                predicates =
+                    listOf(
+                        Predicate(
+                            programPoint = "method.mismatches:::POINT",
+                            condition = negative,
+                            justified = false,
+                            worthPrinting = false,
+                        )
+                    ),
+                method = "method",
+                inputs = setOf("len"),
+            )
+        assertEquals(expected = listOf(listOf(negative)), actual = candidates)
+        val assessment =
+            evaluateConditions(
+                conditions = candidates.single(),
+                rows =
+                    listOf(
+                        Observation(matches = false, values = mapOf("len" to -1)),
+                        Observation(matches = true, values = mapOf("len" to 0)),
+                    ),
+            )
+        assertEquals(expected = 1, actual = assessment.differences)
+        assertEquals(expected = 0, actual = assessment.matches)
+    }
+
+    @Test
     fun `count failures and false positives and preserve unknown values`() {
         fun row(matches: Boolean, len: Int, isNull: Boolean) =
             Observation(

@@ -74,7 +74,7 @@ data class VerificationOptions(
     val suppliedSpecification: String? = null,
     val candidateSpecification: String? = null,
     val seed: Long = 1927,
-    val cases: Int = 200,
+    val cases: Int = 10_000,
     val repair: Boolean = true,
     val coverage: Boolean = true,
     val framework: String = "direct",

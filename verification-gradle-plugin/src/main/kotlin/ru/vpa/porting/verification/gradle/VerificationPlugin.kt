@@ -81,7 +81,7 @@ constructor(objects: ObjectFactory, private val layout: ProjectLayout) {
 
     init {
         seed.convention(1927)
-        cases.convention(200)
+        cases.convention(10_000)
         javaVersion.convention(21)
         coverage.convention(true)
     }

@@ -2,6 +2,7 @@ package ru.vpa.porting.verification
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 
 /** Owns prepared programs, observed datasets and run artifacts. */
 internal class VerificationExecution(
@@ -97,11 +98,19 @@ internal class VerificationExecution(
                             "testMethod" to options.testMethod,
                         ),
             )
+        if (root.resolve(phase) != analysisDirectory)
+            copyPredicates(from = analysisDirectory, to = root.resolve(phase))
     }
 
     fun copyPredicates(from: Path, to: Path) {
+        if (from == to) return
         for (name in listOf("predicates.json", "predicate-support.json")) {
-            if (Files.exists(from.resolve(name))) Files.copy(from.resolve(name), to.resolve(name))
+            if (Files.exists(from.resolve(name)))
+                Files.copy(
+                    from.resolve(name),
+                    to.resolve(name),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
         }
     }
 
